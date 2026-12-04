@@ -2207,7 +2207,9 @@ function TablePing({
     const loss = cur?.loss_pct ?? 0;
     return (
       <div className="table-ping-line" key={key}>
-        <small>{label}</small>
+        <small title={typeof label === "string" ? label : undefined}>
+          {label}
+        </small>
         <button
           type="button"
           className="ping-blocks"

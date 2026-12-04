@@ -1113,19 +1113,21 @@ button.net-box:not(:disabled):hover {
 .table-col-ping {
   min-width: 230px;
 }
+/* 几行共用一张网格(行容器 display: contents):名称列按最长的名称自适应(至少 2.25rem、
+   名称最宽 5rem),三网名称「浙江电信」之类不再被截成「浙江…」,各行色块条仍然左右对齐。 */
 .table-ping-lines {
   display: grid;
-  gap: 6px;
-}
-.table-ping-line {
-  display: grid;
-  grid-template-columns: 2.25rem minmax(0, 1fr) 4.75rem;
+  grid-template-columns: minmax(2.25rem, max-content) minmax(0, 1fr) 4.75rem;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   font-size: 12px;
   line-height: 16px;
 }
+.table-ping-line {
+  display: contents;
+}
 .table-ping-line > small {
+  max-width: 5rem;
   overflow: hidden;
   color: var(--muted);
   font-size: 12px;
