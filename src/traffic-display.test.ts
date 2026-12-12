@@ -1,4 +1,4 @@
-import { sharedTrafficBase, trafficBase } from "./traffic-display";
+import { sharedTrafficUnit, trafficBase } from "./traffic-display";
 
 function ok(condition: unknown, message = "assertion failed") {
   if (!condition) throw new Error(message);
@@ -12,8 +12,8 @@ equal(trafficBase("binary"), 1024);
 equal(trafficBase(undefined), 1024);
 equal(trafficBase("unknown"), 1024);
 
-// 多台合计:全部十进制才按 1000,混着的、空列表按 1024
-equal(sharedTrafficBase([{ traffic_unit: "decimal" }, { traffic_unit: "decimal" }]), 1000);
-equal(sharedTrafficBase([{ traffic_unit: "decimal" }, { traffic_unit: "binary" }]), 1024);
-equal(sharedTrafficBase([{ traffic_unit: "decimal" }, {}]), 1024);
-equal(sharedTrafficBase([]), 1024);
+// 多台合计:全部十进制才是 decimal,混着的、空列表为 undefined
+equal(sharedTrafficUnit([{ traffic_unit: "decimal" }, { traffic_unit: "decimal" }]), "decimal");
+equal(sharedTrafficUnit([{ traffic_unit: "decimal" }, { traffic_unit: "binary" }]), undefined);
+equal(sharedTrafficUnit([{ traffic_unit: "decimal" }, {}]), undefined);
+equal(sharedTrafficUnit([]), undefined);

@@ -7,11 +7,14 @@ export function trafficBase(unit?: string): number {
   return unit === 'decimal' ? 1000 : 1024
 }
 
-// 多台服务器的合计:全部设成十进制才按 1000,混着的仍按 1024。单台服务器的数字一律按它自己的设置。
-export function sharedTrafficBase(servers: { traffic_unit?: string }[]): number {
+// 多台服务器的合计按哪种进制显示:全部设成十进制才是 'decimal',混着的、空列表为 undefined(按 1024、标 GB)。
+// 单台服务器的数字一律按它自己的 traffic_unit;明确设成二进制的标 KiB / MiB / GiB(与面板一致)。
+export function sharedTrafficUnit(
+  servers: { traffic_unit?: string }[],
+): 'decimal' | undefined {
   return servers.length > 0 && servers.every((s) => s.traffic_unit === 'decimal')
-    ? 1000
-    : 1024
+    ? 'decimal'
+    : undefined
 }
 
 export function billableTraffic(server: ProbeServer): number | undefined {
