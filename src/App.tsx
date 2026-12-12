@@ -3166,6 +3166,10 @@ export function App() {
   );
   const todayTraffic = todayTrafficTotal(servers);
   const overviewBase = sharedTrafficBase(servers);
+  // 额度汇总只算设了限额的服务器,进制也只看它们
+  const quotaBase = sharedTrafficBase(
+    servers.filter((s) => (s.traffic_limit ?? 0) > 0),
+  );
   const dailySeries = dailyTrafficSeries(servers, 14);
   const conns = connectionTotals(servers);
   const quota = quotaSummary(servers, (s) => billableTraffic(s as ProbeServer));
@@ -3362,7 +3366,7 @@ export function App() {
                   />
                 </span>
                 <span>
-                  {bytes(quota.used, false, overviewBase)} / {bytes(quota.limit, false, overviewBase)}
+                  {bytes(quota.used, false, quotaBase)} / {bytes(quota.limit, false, quotaBase)}
                 </span>
               </>
             )}
