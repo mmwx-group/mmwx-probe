@@ -56,6 +56,8 @@ import {
   trafficRuleLabel,
   trafficUsageLabel,
   type TrafficRange,
+  sharedTrafficBase,
+  trafficBase,
 } from "./traffic-display";
 import {
   clearServerDetail,
@@ -209,13 +211,14 @@ function LicenseNameplate({ label }: { label: string }) {
   );
 }
 
-function formatTrafficCompact(value = 0): string {
+// base:服务器设成十进制传 1000,默认 1024(#2092,见 trafficBase)
+function formatTrafficCompact(value = 0, base = 1024): string {
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
   let size = Math.max(0, value);
   let index = 0;
-  // 到 1000 就进下一级(除数仍是 1024):「1000 GB」太长;进位后不足 1 的(0.98 TB)留 1 位,显示成「1 TB」
+  // 到 1000 就进下一级(除数仍是 base):「1000 GB」太长;进位后不足 1 的(0.98 TB)留 1 位,显示成「1 TB」
   while (size >= 1000 && index < units.length - 1) {
-    size /= 1024;
+    size /= base;
     index++;
   }
   const digits =
@@ -223,9 +226,9 @@ function formatTrafficCompact(value = 0): string {
   return `${size.toFixed(digits).replace(/\.0+$/, "")} ${units[index]}`;
 }
 
-function formatSignedTraffic(value: number): string {
-  if (value === 0) return formatTrafficCompact(0);
-  return `${value > 0 ? "+" : "−"}${formatTrafficCompact(Math.abs(value))}`;
+function formatSignedTraffic(value: number, base = 1024): string {
+  if (value === 0) return formatTrafficCompact(0, base);
+  return `${value > 0 ? "+" : "−"}${formatTrafficCompact(Math.abs(value), base)}`;
 }
 
 type PremiumProbePageProps = {
@@ -541,6 +544,7 @@ function trafficQuotaRows(servers: ProbeServer[]) {
       name: server.name || `#${index + 1}`,
       used: billableTraffic(server) ?? 0,
       limit: server.traffic_limit || 0,
+      base: trafficBase(server.traffic_unit),
     }))
     .filter((item) => item.limit > 0)
     .map((item) => ({ ...item, percent: percentage(item.used, item.limit) }))
@@ -831,6 +835,7 @@ function DataInsightPanels({
   showRenewalTimeline: boolean;
 }) {
   const traffic = summarizeSevenDayTraffic(servers);
+  const insightBase = sharedTrafficBase(servers);
   const heatmap = resourcePressureRows(servers);
   const quota = trafficQuotaRows(servers);
   const renewals = renewalTimelineRows(servers);
@@ -873,7 +878,7 @@ function DataInsightPanels({
               {traffic.map((item) => (
                 <div
                   key={item.date}
-                  title={`${item.date} · ${formatTrafficCompact(item.total)}`}
+                  title={`${item.date} · ${formatTrafficCompact(item.total, insightBase)}`}
                 >
                   <div>
                     <i
@@ -955,8 +960,8 @@ function DataInsightPanels({
                   </i>
                   <strong>{item.percent.toFixed(0)}%</strong>
                   <small>
-                    {formatTrafficCompact(item.used)} /{" "}
-                    {formatTrafficCompact(item.limit)}
+                    {formatTrafficCompact(item.used, item.base)} /{" "}
+                    {formatTrafficCompact(item.limit, item.base)}
                   </small>
                 </div>
               ))}
@@ -1232,10 +1237,11 @@ function DailyTrafficTrend({ servers }: { servers: ProbeServer[] }) {
 
   const days = allDays.slice(-visibleDays);
   const latest = days[days.length - 1];
+  const trendBase = sharedTrafficBase(servers);
   const samples = days.map((day, index) => ({
     label: index === days.length - 1 ? `今日 ${day.date}` : day.date,
     value: day.total,
-    formatted: formatTrafficCompact(day.total),
+    formatted: formatTrafficCompact(day.total, trendBase),
   }));
 
   return (
@@ -1246,7 +1252,7 @@ function DailyTrafficTrend({ servers }: { servers: ProbeServer[] }) {
       <div className="premium-probe-overview-chart-heading">
         <span>原始上下行日流量趋势</span>
         <strong>
-          今日 {latest ? formatTrafficCompact(latest.total) : "—"}
+          今日 {latest ? formatTrafficCompact(latest.total, trendBase) : "—"}
         </strong>
       </div>
       <InteractiveTrend samples={samples} />
@@ -2592,8 +2598,8 @@ function PremiumServerCard({
   const disk = resourcePercentage(server.disk_used, server.disk_total);
   const trafficUsed = billableTraffic(server) ?? server.traffic_used_up ?? 0;
   const trafficValue = server.traffic_limit
-    ? `${formatTrafficCompact(trafficUsed)} / ${formatTrafficCompact(server.traffic_limit)}`
-    : formatTrafficCompact(trafficUsed);
+    ? `${formatTrafficCompact(trafficUsed, trafficBase(server.traffic_unit))} / ${formatTrafficCompact(server.traffic_limit, trafficBase(server.traffic_unit))}`
+    : formatTrafficCompact(trafficUsed, trafficBase(server.traffic_unit));
   const latency = averageLatency(server);
   const losses = (server.ping || [])
     .map((item) => item.loss_pct)
@@ -2717,7 +2723,7 @@ function PremiumServerCard({
               return (
                 <b
                   key={day.date}
-                  title={`${day.date} · ${formatTrafficCompact(total)}`}
+                  title={`${day.date} · ${formatTrafficCompact(total, trafficBase(server.traffic_unit))}`}
                   style={{
                     height: `${Math.max(8, (total / maxDailyTraffic) * 100)}%`,
                   }}
@@ -3016,8 +3022,8 @@ function ServerDetailDrawer({
                 {trafficUsed === undefined
                   ? "—"
                   : server.traffic_limit
-                    ? `${formatTrafficCompact(trafficUsed)} / ${formatTrafficCompact(server.traffic_limit)}`
-                    : formatTrafficCompact(trafficUsed)}
+                    ? `${formatTrafficCompact(trafficUsed, trafficBase(server.traffic_unit))} / ${formatTrafficCompact(server.traffic_limit, trafficBase(server.traffic_unit))}`
+                    : formatTrafficCompact(trafficUsed, trafficBase(server.traffic_unit))}
               </strong>
             </div>
             <p>计费规则：{trafficRuleLabel(server)}</p>
@@ -3025,21 +3031,21 @@ function ServerDetailDrawer({
             {(server.traffic_used_up !== undefined ||
               server.traffic_used_down !== undefined) && (
               <p>
-                原始周期 ↑ {formatTrafficCompact(server.traffic_used_up)} · ↓{" "}
-                {formatTrafficCompact(server.traffic_used_down)}
+                原始周期 ↑ {formatTrafficCompact(server.traffic_used_up, trafficBase(server.traffic_unit))} · ↓{" "}
+                {formatTrafficCompact(server.traffic_used_down, trafficBase(server.traffic_unit))}
               </p>
             )}
             {server.traffic_adjustment !== undefined &&
               server.traffic_adjustment !== 0 && (
                 <p>
-                  对账调整：{formatSignedTraffic(server.traffic_adjustment)}
+                  对账调整：{formatSignedTraffic(server.traffic_adjustment, trafficBase(server.traffic_unit))}
                 </p>
               )}
             {(currentBoot.uplink !== undefined ||
               currentBoot.downlink !== undefined) && (
               <p>
-                本次开机网卡 ↑ {formatTrafficCompact(currentBoot.uplink)} · ↓{" "}
-                {formatTrafficCompact(currentBoot.downlink)}
+                本次开机网卡 ↑ {formatTrafficCompact(currentBoot.uplink, trafficBase(server.traffic_unit))} · ↓{" "}
+                {formatTrafficCompact(currentBoot.downlink, trafficBase(server.traffic_unit))}
               </p>
             )}
             {server.period_start && server.period_end && (
@@ -3091,7 +3097,7 @@ function ServerDetailDrawer({
                       style={{ width: `${(item.uplink / maxTraffic) * 100}%` }}
                     />
                   </i>
-                  <strong>{formatTrafficCompact(item.total)}</strong>
+                  <strong>{formatTrafficCompact(item.total, trafficBase(server.traffic_unit))}</strong>
                 </div>
               ))
             )}

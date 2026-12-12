@@ -138,6 +138,8 @@ import {
   trafficRuleLabel,
   trafficUsageLabel,
   type TrafficRange,
+  sharedTrafficBase,
+  trafficBase,
 } from "./traffic-display";
 import commonRouteAnimation from "./assets/return-route/common.json";
 import { ProviderLogo, providerLogoSrc } from "./ProviderLogo";
@@ -299,9 +301,9 @@ function useHoverBubble() {
   return { pos, show, hide: () => setPos(undefined) };
 }
 
-function signedBytes(value: number): string {
-  if (value === 0) return bytes(0, false);
-  return `${value > 0 ? "+" : "−"}${bytes(Math.abs(value), false)}`;
+function signedBytes(value: number, base = 1024): string {
+  if (value === 0) return bytes(0, false, base);
+  return `${value > 0 ? "+" : "−"}${bytes(Math.abs(value), false, base)}`;
 }
 
 // 网速按十进制进位(1 MB/s = 1e6 B/s):汇总卡的 Mbps 天生是十进制,
@@ -525,7 +527,7 @@ function TrafficDialog({
           </div>
           <strong>
             {range === "period" ? "当前周期" : "最近 7 日"}原始合计：
-            {bytes(total, false)}
+            {bytes(total, false, trafficBase(server.traffic_unit))}
           </strong>
           <small>
             趋势展示原始上、下行，不应用计费方向或对账调整；卡片按
@@ -556,13 +558,13 @@ function TrafficDialog({
                     tick={{ fontSize: 10 }}
                     axisLine={false}
                     tickLine={false}
-                    tickFormatter={(value) => bytes(Number(value), false)}
+                    tickFormatter={(value) => bytes(Number(value), false, trafficBase(server.traffic_unit))}
                   />
                   <Tooltip
                     contentStyle={{ fontSize: 11, borderRadius: 8 }}
                     labelFormatter={(value) => String(value)}
                     formatter={(value, name) => [
-                      bytes(Number(value)),
+                      bytes(Number(value), true, trafficBase(server.traffic_unit)),
                       name === "uplink" || name === "上行" ? "上行" : "下行",
                     ]}
                   />
@@ -1915,8 +1917,8 @@ function ServerCard({
               </span>
               <strong>
                 {server.traffic_limit
-                  ? `${bytes(trafficUsed, false)} / ${bytes(server.traffic_limit, false)}`
-                  : bytes(trafficUsed, false)}
+                  ? `${bytes(trafficUsed, false, trafficBase(server.traffic_unit))} / ${bytes(server.traffic_limit, false, trafficBase(server.traffic_unit))}`
+                  : bytes(trafficUsed, false, trafficBase(server.traffic_unit))}
               </strong>
             </div>
             <div className="meter">
@@ -1949,14 +1951,14 @@ function ServerCard({
                   {(server.traffic_used_up !== undefined ||
                     server.traffic_used_down !== undefined) && (
                     <small>
-                      原始周期 ↑ {bytes(server.traffic_used_up, false)} · ↓{" "}
-                      {bytes(server.traffic_used_down, false)}
+                      原始周期 ↑ {bytes(server.traffic_used_up, false, trafficBase(server.traffic_unit))} · ↓{" "}
+                      {bytes(server.traffic_used_down, false, trafficBase(server.traffic_unit))}
                     </small>
                   )}
                   {server.traffic_adjustment !== undefined &&
                     server.traffic_adjustment !== 0 && (
                       <small>
-                        对账调整：{signedBytes(server.traffic_adjustment)}
+                        对账调整：{signedBytes(server.traffic_adjustment, trafficBase(server.traffic_unit))}
                       </small>
                     )}
                   {server.period_start && server.period_end && (
@@ -2007,8 +2009,8 @@ function ServerCard({
             currentBoot.downlink !== undefined) && (
             <div className="net-box" title="本次开机以来网卡收发">
               <small>开机以来</small>
-              <span>↓ {bytes(currentBoot.downlink, false)}</span>
-              <span>↑ {bytes(currentBoot.uplink, false)}</span>
+              <span>↓ {bytes(currentBoot.downlink, false, trafficBase(server.traffic_unit))}</span>
+              <span>↑ {bytes(currentBoot.uplink, false, trafficBase(server.traffic_unit))}</span>
             </div>
           )}
           {connOpen && (
@@ -2104,8 +2106,8 @@ function TableTraffic({ server }: { server: ProbeServer }) {
         <TableMetric
           value={
             limit
-              ? `${bytes(trafficUsed, false)} / ${bytes(limit, false)}`
-              : bytes(trafficUsed, false)
+              ? `${bytes(trafficUsed, false, trafficBase(server.traffic_unit))} / ${bytes(limit, false, trafficBase(server.traffic_unit))}`
+              : bytes(trafficUsed, false, trafficBase(server.traffic_unit))
           }
           percent={limit ? usedPct : undefined}
           sub={limit ? `${usedPct.toFixed(0)}%` : "不限量"}
@@ -2123,14 +2125,14 @@ function TableTraffic({ server }: { server: ProbeServer }) {
               {(server.traffic_used_up !== undefined ||
                 server.traffic_used_down !== undefined) && (
                 <small>
-                  原始周期 ↑ {bytes(server.traffic_used_up, false)} · ↓{" "}
-                  {bytes(server.traffic_used_down, false)}
+                  原始周期 ↑ {bytes(server.traffic_used_up, false, trafficBase(server.traffic_unit))} · ↓{" "}
+                  {bytes(server.traffic_used_down, false, trafficBase(server.traffic_unit))}
                 </small>
               )}
               {server.traffic_adjustment !== undefined &&
                 server.traffic_adjustment !== 0 && (
                   <small>
-                    对账调整：{signedBytes(server.traffic_adjustment)}
+                    对账调整：{signedBytes(server.traffic_adjustment, trafficBase(server.traffic_unit))}
                   </small>
                 )}
               {server.period_start && server.period_end && (
@@ -2501,8 +2503,8 @@ function ServerTable({
                     {currentBoot.uplink !== undefined ||
                     currentBoot.downlink !== undefined ? (
                       <span className="table-cumulative">
-                        <span>↓ {bytes(currentBoot.downlink, false)}</span>
-                        <span>↑ {bytes(currentBoot.uplink, false)}</span>
+                        <span>↓ {bytes(currentBoot.downlink, false, trafficBase(server.traffic_unit))}</span>
+                        <span>↑ {bytes(currentBoot.uplink, false, trafficBase(server.traffic_unit))}</span>
                       </span>
                     ) : (
                       dash
@@ -3163,6 +3165,7 @@ export function App() {
     0,
   );
   const todayTraffic = todayTrafficTotal(servers);
+  const overviewBase = sharedTrafficBase(servers);
   const dailySeries = dailyTrafficSeries(servers, 14);
   const conns = connectionTotals(servers);
   const quota = quotaSummary(servers, (s) => billableTraffic(s as ProbeServer));
@@ -3293,12 +3296,13 @@ export function App() {
         key="today"
         icon={BarChart3}
         label="今日流量"
-        value={bytes(todayTraffic, false)}
+        value={bytes(todayTraffic, false, overviewBase)}
         sub={
           dailySeries.length > 1
             ? `近 ${dailySeries.length} 天 ${bytes(
                 dailySeries.reduce((a, d) => a + d.total, 0),
                 false,
+                overviewBase,
               )}`
             : "全部服务器合计"
         }
@@ -3308,7 +3312,7 @@ export function App() {
               <MiniBars
                 values={dailySeries.map((d) => d.total)}
                 titles={dailySeries.map(
-                  (d) => `${d.date} ${bytes(d.total, false)}`,
+                  (d) => `${d.date} ${bytes(d.total, false, overviewBase)}`,
                 )}
               />
             </div>
@@ -3358,7 +3362,7 @@ export function App() {
                   />
                 </span>
                 <span>
-                  {bytes(quota.used, false)} / {bytes(quota.limit, false)}
+                  {bytes(quota.used, false, overviewBase)} / {bytes(quota.limit, false, overviewBase)}
                 </span>
               </>
             )}
