@@ -107,6 +107,8 @@ export interface ProbeServer {
   provider_logo?: string;
   telecom_paid_peer?: boolean;
   return_routes?: ProbeReturnRoute[];
+  /** IPv6 回程(主控开了「同时测 IPv6 回程」且这台有 IPv6 结果才有) */
+  return_routes_v6?: ProbeReturnRoute[];
   unlocks?: ProbeUnlock[];
 }
 

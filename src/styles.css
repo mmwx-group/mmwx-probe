@@ -858,10 +858,59 @@ button.net-box:not(:disabled):hover {
   padding: 7px 0 8px;
   border-top: 1px solid var(--border);
 }
+.route-badge-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
 .route-badge {
   min-width: 0;
   display: flex;
   align-items: stretch;
+}
+/* IPv6 回程:「v6」小标签 + 线路名;卡片里在每格下面居中,列表里接在 IPv4 后面 */
+.route-v6 {
+  min-width: 0;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 1;
+}
+.route-v6-tag {
+  padding: 1px 4px;
+  border-radius: 2px;
+  color: #2563eb;
+  background: rgb(59 130 246 / 10%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+}
+.route-v6 b {
+  min-width: 0;
+  overflow: hidden;
+  color: #475569;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.route-v6 b.gold {
+  color: #b45309;
+}
+:root.dark .route-v6-tag {
+  color: #93c5fd;
+}
+:root.dark .route-v6 b {
+  color: #cbd5e1;
+}
+:root.dark .route-v6 b.gold {
+  color: #fcd34d;
+}
+.route-v6-spacer {
+  height: 10px;
 }
 .route-badge-animation {
   flex: none;
@@ -1159,6 +1208,9 @@ button.net-box:not(:disabled):hover {
   display: grid;
   width: 9.5rem;
   gap: 4px;
+}
+.table-route-list.with-v6 {
+  width: 14rem;
 }
 .table-route {
   display: flex;
@@ -2210,6 +2262,9 @@ footer a:hover {
     font-size: 7px;
     line-height: 1;
     letter-spacing: -0.02em;
+  }
+  .route-badge-cell .route-v6 {
+    font-size: 8px;
   }
   .route-badge strong {
     flex: none;

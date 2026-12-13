@@ -3239,9 +3239,34 @@
 }
 
 .premium-probe-drawer-routes {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.premium-probe-drawer-routes-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+}
+
+.premium-probe-drawer-routes-row > i {
+  width: 2.2rem;
+  color: #957f50;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.58rem;
+  font-style: normal;
+}
+
+.premium-probe-drawer-routes-row span {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid rgba(216, 180, 106, 0.34);
+  border-radius: 0.25rem;
+}
+
+.premium-probe-drawer-routes b.plain {
+  color: #d6d0c2;
 }
 
 .premium-probe-drawer-routes > span {
@@ -3588,6 +3613,7 @@
 :root.light .premium-probe-resource-grid article,
 :root.light .premium-probe-drawer-metrics > div,
 :root.light .premium-probe-drawer-pings > div,
+:root.light .premium-probe-drawer-routes-row span,
 :root.light .premium-probe-drawer-routes > span {
   background-color: rgba(168, 124, 34, 0.045);
 }
@@ -4662,6 +4688,10 @@
 :root.light .premium-probe-drawer-routes small {
   color: #6f6552;
   background: rgba(168, 124, 34, 0.08);
+}
+
+:root.light .premium-probe-drawer-routes b.plain {
+  color: #4a4336;
 }
 
 :root.light .premium-probe-drawer-unlocks .unlock-tabs {

@@ -1470,6 +1470,40 @@ function displayReturnRoute(route: string): string {
     ? "CMI"
     : route;
 }
+export function isGoldReturnRoute(routeType: string): boolean {
+  return goldRoutes.has(routeType.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+}
+// 一家运营商的线路名:CMIN → CMI,电信付费对等的 163 显示成 163 PP(与 IPv4 同一口径)
+function probeRouteType(
+  route: ProbeReturnRoute | undefined,
+  carrier: string,
+  telecomPaidPeer?: boolean,
+): string {
+  const detected = displayReturnRoute(route?.route_type || "Unknown");
+  return carrier === "telecom" && telecomPaidPeer && detected === "163"
+    ? "163 PP"
+    : detected;
+}
+// 悬停提示:有 IPv6 结果时写成「浙江 · IPv4 CN2 GIA · IPv6 163」
+function returnRouteTitle(
+  region: string | undefined,
+  routeType: string,
+  routeType6: string,
+): string {
+  const body = routeType6 ? `IPv4 ${routeType} · IPv6 ${routeType6}` : routeType;
+  return region ? `${region} · ${body}` : body;
+}
+// IPv6 结果的小标签:「v6」+ 线路名,精品线路金色
+function ReturnRouteV6Tag({ routeType }: { routeType: string }) {
+  return (
+    <span className="route-v6">
+      <span className="route-v6-tag">v6</span>
+      <b className={isGoldReturnRoute(routeType) ? "gold" : undefined}>
+        {routeType}
+      </b>
+    </span>
+  );
+}
 
 // 回程奖牌:每张卡片三枚、各是一个循环 Lottie(500×500、带表达式,却只显示 16px)。
 // 几十台服务器就是上百个同时逐帧渲染,桌面端明显卡顿。同步主控探针的两点优化:
@@ -1509,12 +1543,19 @@ function ReturnRouteIcon({ premium }: { premium: boolean }) {
 
 function ReturnRouteBadges({
   routes,
+  routesV6,
   telecomPaidPeer,
 }: {
   routes: ProbeReturnRoute[];
+  routesV6?: ProbeReturnRoute[];
   telecomPaidPeer?: boolean;
 }) {
   const byCarrier = new Map(routes.map((route) => [route.carrier, route]));
+  // IPv6 结果作为每格下面的一行小字;没有 IPv6 结果的服务器不加这一行,卡片高度不变
+  const byCarrierV6 = new Map(
+    (routesV6 ?? []).map((route) => [route.carrier, route]),
+  );
+  const hasV6 = byCarrierV6.size > 0;
   return (
     <div className="return-route-badges">
       {(["telecom", "unicom", "mobile"] as const).map((carrier) => {
@@ -1531,29 +1572,41 @@ function ReturnRouteBadges({
         const premium = goldRoutes.has(
           routeType.toUpperCase().replace(/[^A-Z0-9]/g, ""),
         );
+        const route6 = byCarrierV6.get(carrier);
+        const routeType6 = route6
+          ? probeRouteType(route6, carrier, telecomPaidPeer)
+          : "";
         return (
           <div
-            className="route-badge"
+            className="route-badge-cell"
             key={carrier}
-            title={route?.region ? `${route.region} · ${routeType}` : routeType}
+            title={returnRouteTitle(route?.region, routeType, routeType6)}
           >
-            <div
-              className={
-                premium
-                  ? "route-badge-animation gold"
-                  : "route-badge-animation silver"
-              }
-            >
-              <ReturnRouteIcon premium={premium} />
+            <div className="route-badge">
+              <div
+                className={
+                  premium
+                    ? "route-badge-animation gold"
+                    : "route-badge-animation silver"
+                }
+              >
+                <ReturnRouteIcon premium={premium} />
+              </div>
+              <div
+                className={
+                  premium ? "route-badge-text gold" : "route-badge-text silver"
+                }
+              >
+                <small>{routeCarrierLabels[carrier]}</small>
+                <strong>{routeType}</strong>
+              </div>
             </div>
-            <div
-              className={
-                premium ? "route-badge-text gold" : "route-badge-text silver"
-              }
-            >
-              <small>{routeCarrierLabels[carrier]}</small>
-              <strong>{routeType}</strong>
-            </div>
+            {hasV6 &&
+              (routeType6 ? (
+                <ReturnRouteV6Tag routeType={routeType6} />
+              ) : (
+                <span className="route-v6-spacer" />
+              ))}
           </div>
         );
       })}
@@ -2039,6 +2092,7 @@ function ServerCard({
       {!dense && !!server.return_routes?.length && (
         <ReturnRouteBadges
           routes={server.return_routes}
+          routesV6={server.return_routes_v6}
           telecomPaidPeer={server.telecom_paid_peer}
         />
       )}
@@ -2286,14 +2340,21 @@ function TablePing({
 // 列表模式三网回程:三行小标签竖排,精品线路琥珀色、普通线路灰,不放卡片里的奖牌动画。
 function TableReturnRoutes({
   routes,
+  routesV6,
   telecomPaidPeer,
 }: {
   routes: ProbeReturnRoute[];
+  routesV6?: ProbeReturnRoute[];
   telecomPaidPeer?: boolean;
 }) {
   const byCarrier = new Map(routes.map((route) => [route.carrier, route]));
+  const byCarrierV6 = new Map(
+    (routesV6 ?? []).map((route) => [route.carrier, route]),
+  );
+  // 有 IPv6 结果才加宽这一列,IPv6 线路接在 IPv4 后面
+  const hasV6 = byCarrierV6.size > 0;
   return (
-    <div className="table-route-list">
+    <div className={hasV6 ? "table-route-list with-v6" : "table-route-list"}>
       {(["telecom", "unicom", "mobile"] as const).map((carrier) => {
         const route = byCarrier.get(carrier);
         const detected = displayReturnRoute(route?.route_type || "Unknown");
@@ -2304,14 +2365,19 @@ function TableReturnRoutes({
         const premium = goldRoutes.has(
           routeType.toUpperCase().replace(/[^A-Z0-9]/g, ""),
         );
+        const route6 = byCarrierV6.get(carrier);
+        const routeType6 = route6
+          ? probeRouteType(route6, carrier, telecomPaidPeer)
+          : "";
         return (
           <div
             key={carrier}
             className={premium ? "table-route gold" : "table-route"}
-            title={route?.region ? `${route.region} · ${routeType}` : routeType}
+            title={returnRouteTitle(route?.region, routeType, routeType6)}
           >
             <small>{routeCarrierLabels[carrier]}</small>
             <strong>{routeType}</strong>
+            {routeType6 && <ReturnRouteV6Tag routeType={routeType6} />}
           </div>
         );
       })}
@@ -2531,6 +2597,7 @@ function ServerTable({
                     {server.return_routes?.length ? (
                       <TableReturnRoutes
                         routes={server.return_routes}
+                        routesV6={server.return_routes_v6}
                         telecomPaidPeer={server.telecom_paid_peer}
                       />
                     ) : (

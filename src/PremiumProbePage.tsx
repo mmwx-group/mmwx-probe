@@ -17,7 +17,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { triISPRows } from "./tri-isp";
-import { CONN_COUNT_HINT, connCount, UnlockTabbedList } from "./App";
+import {
+  CONN_COUNT_HINT,
+  connCount,
+  isGoldReturnRoute,
+  UnlockTabbedList,
+} from "./App";
 import {
   ConnLegendDot,
   ConnSparkline,
@@ -3135,18 +3140,49 @@ function ServerDetailDrawer({
             {(server.return_routes || []).length === 0 ? (
               <p>暂无回程数据</p>
             ) : (
-              (server.return_routes || []).map((item, routeIndex) => (
-                <span key={`${item.carrier}-${routeIndex}`}>
-                  <b>{displayReturnRoute(item.route_type)}</b>
-                  <small>
-                    {
-                      { telecom: "电信", unicom: "联通", mobile: "移动" }[
-                        item.carrier
-                      ]
-                    }
-                  </small>
-                </span>
-              ))
+              // 有 IPv6 结果时 IPv4 / IPv6 各一行;精品线路金色,电信付费对等显示 163 PP(与卡片同一口径)
+              [
+                { label: "IPv4", routes: server.return_routes || [] },
+                { label: "IPv6", routes: server.return_routes_v6 || [] },
+              ]
+                .filter((row) => row.routes.length > 0)
+                .map((row, _i, rows) => (
+                  <div
+                    key={row.label}
+                    className="premium-probe-drawer-routes-row"
+                  >
+                    {rows.length > 1 && <i>{row.label}</i>}
+                    {row.routes.map((item, routeIndex) => {
+                      const detected = displayReturnRoute(item.route_type);
+                      const routeType =
+                        item.carrier === "telecom" &&
+                        server.telecom_paid_peer &&
+                        detected === "163"
+                          ? "163 PP"
+                          : detected;
+                      return (
+                        <span key={`${item.carrier}-${routeIndex}`}>
+                          <b
+                            className={
+                              isGoldReturnRoute(routeType) ? undefined : "plain"
+                            }
+                          >
+                            {routeType}
+                          </b>
+                          <small>
+                            {
+                              {
+                                telecom: "电信",
+                                unicom: "联通",
+                                mobile: "移动",
+                              }[item.carrier]
+                            }
+                          </small>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ))
             )}
           </div>
         </section>
