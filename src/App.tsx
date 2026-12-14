@@ -1555,7 +1555,16 @@ function ReturnRouteBadges({
   const byCarrierV6 = new Map(
     (routesV6 ?? []).map((route) => [route.carrier, route]),
   );
-  const hasV6 = byCarrierV6.size > 0;
+  // 有 IPv6 结果时改成每家一个框、IPv4 / IPv6 上下两行;没有的服务器保持原来的铭牌样式
+  if (byCarrierV6.size > 0) {
+    return (
+      <ReturnRouteDualBoxes
+        byCarrier={byCarrier}
+        byCarrierV6={byCarrierV6}
+        telecomPaidPeer={telecomPaidPeer}
+      />
+    );
+  }
   return (
     <div className="return-route-badges">
       {(["telecom", "unicom", "mobile"] as const).map((carrier) => {
@@ -1601,12 +1610,59 @@ function ReturnRouteBadges({
                 <strong>{routeType}</strong>
               </div>
             </div>
-            {hasV6 &&
-              (routeType6 ? (
-                <ReturnRouteV6Tag routeType={routeType6} />
-              ) : (
-                <span className="route-v6-spacer" />
-              ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// 有 IPv6 结果的服务器(同步主控探针):每家运营商一个框,左边奖牌 + 运营商名,右边上下两行
+// 「v4 线路」「v6 线路」(v4 / v6 是带底色的小标签),中间一条分隔线;精品线路金色、给金牌,
+// 框边跟着变金,否则银牌。这一家没有 IPv6 结果时第二行写「—」。
+function ReturnRouteDualBoxes({
+  byCarrier,
+  byCarrierV6,
+  telecomPaidPeer,
+}: {
+  byCarrier: Map<string, ProbeReturnRoute>;
+  byCarrierV6: Map<string, ProbeReturnRoute>;
+  telecomPaidPeer?: boolean;
+}) {
+  return (
+    <div className="return-route-badges">
+      {(["telecom", "unicom", "mobile"] as const).map((carrier) => {
+        const route = byCarrier.get(carrier);
+        const route6 = byCarrierV6.get(carrier);
+        const routeType = probeRouteType(route, carrier, telecomPaidPeer);
+        const routeType6 = route6
+          ? probeRouteType(route6, carrier, telecomPaidPeer)
+          : "";
+        const gold = isGoldReturnRoute(routeType);
+        const gold6 = routeType6 !== "" && isGoldReturnRoute(routeType6);
+        const row = (ver: "v4" | "v6", value: string, isGold: boolean) => (
+          <div className="route-dual-row">
+            <span className={`route-ver ${ver}`}>{ver}</span>
+            <b className={value === "" ? "missing" : isGold ? "gold" : undefined}>
+              {value || "—"}
+            </b>
+          </div>
+        );
+        return (
+          <div
+            key={carrier}
+            className={gold || gold6 ? "route-dual gold" : "route-dual"}
+            title={returnRouteTitle(route?.region, routeType, routeType6)}
+          >
+            <div className="route-dual-side">
+              <ReturnRouteIcon premium={gold || gold6} />
+              <small>{routeCarrierLabels[carrier]}</small>
+            </div>
+            <div className="route-dual-rows">
+              {row("v4", routeType, gold)}
+              <i className="route-dual-sep" />
+              {row("v6", routeType6, gold6)}
+            </div>
           </div>
         );
       })}
