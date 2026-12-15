@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { startAuthentication } from "@simplewebauthn/browser";
-import { KeyRound } from "lucide-react";
+import { KeyRound, LogIn } from "lucide-react";
 
 // 外置探针的 passkey 登录。
 //
@@ -39,7 +39,7 @@ interface FinishPayload {
   master_origin?: string;
 }
 
-export function PasskeyLogin() {
+export function PasskeyLogin({ label }: { label?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -100,12 +100,19 @@ export function PasskeyLogin() {
     <span className="probe-passkey-login">
       <button
         type="button"
-        aria-label="使用 passkey 登录"
-        title="使用 passkey 登录"
+        aria-label={label ?? "使用 passkey 登录"}
+        title={label ?? "使用 passkey 登录"}
         onClick={login}
         disabled={busy}
       >
-        <KeyRound size={18} />
+        {label ? (
+          <>
+            <LogIn size={16} />
+            {label}
+          </>
+        ) : (
+          <KeyRound size={18} />
+        )}
       </button>
       {error && <em className="probe-passkey-error">{error}</em>}
     </span>

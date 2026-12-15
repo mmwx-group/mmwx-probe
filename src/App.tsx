@@ -86,6 +86,7 @@ import {
 } from "./unlock-services";
 import type {
   ProbeBucket,
+  ProbePayload,
   ProbePingSeries,
   ProbeReturnRoute,
   ProbeUnlock,
@@ -161,6 +162,37 @@ const colors = [
 const RegionGlobe = lazy(() =>
   import("./RegionGlobe").then((module) => ({ default: module.RegionGlobe })),
 );
+const PixelProbePage = lazy(() =>
+  import("./pixel/pixel-probe-page").then(({ PixelProbePage }) => ({
+    default: PixelProbePage,
+  })),
+);
+
+function PixelRoom({ data }: { data: ProbePayload }) {
+  const [zh] = useState(() => {
+    // 用与内置探针相同的语言顺序，避免在每帧推送时同步读取 cookie。
+    let language = navigator.language;
+    try {
+      language =
+        document.cookie.match(/(?:^|; *)mmw-language=([^;]+)/)?.[1] || language;
+    } catch {
+      // 禁用 cookie 的嵌入页仍使用浏览器语言。
+    }
+    return language.startsWith("zh");
+  });
+  return (
+    <Suspense
+      fallback={
+        <main className="center">
+          {zh ? "正在进入喵星工坊…" : "Loading Meow Workshop…"}
+        </main>
+      }
+    >
+      <PixelProbePage data={data} isLoading={false} isError={false} zh={zh} />
+    </Suspense>
+  );
+}
+
 const PremiumProbePage = lazy(() =>
   import("./PremiumProbePage").then((module) => ({
     default: module.PremiumProbePage,
@@ -3182,6 +3214,9 @@ export function App() {
       </main>
     );
   if (!data?.enabled) return <main className="center">探针尚未启用</main>;
+  if (data.appearance?.theme?.trim() === "pixel-room") {
+    return <PixelRoom data={data} />;
+  }
   if (data.appearance?.theme === "premium") {
     return (
       <Suspense

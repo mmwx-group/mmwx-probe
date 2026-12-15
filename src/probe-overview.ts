@@ -346,7 +346,7 @@ export function monthlyCost(servers: ProbeOverviewServer[]) {
   let any = false;
   for (const s of servers) {
     const months = CYCLE_MONTHS[s.renewal_cycle ?? ""];
-    if (!months || typeof s.renewal_price_cny !== "number") continue;
+    if (!months || !s.renewal_price_cny || s.renewal_price_cny <= 0) continue;
     total += s.renewal_price_cny / months;
     any = true;
   }

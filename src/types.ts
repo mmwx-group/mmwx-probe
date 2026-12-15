@@ -205,6 +205,7 @@ export interface TriISPPublic {
 export interface ProbePayload {
   enabled: boolean;
   forward?: ForwardChainData[];
+  show_price?: boolean;
   show_globe?: boolean;
   show_daily_trend?: boolean;
   show_traffic_hotspots?: boolean;

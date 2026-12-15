@@ -56,3 +56,10 @@ check(!classes.has("theme-pixel"), "stale server theme class was retained");
 systemDark = true;
 applyAppearance({ theme: "premium", color_mode: "light" });
 check(classes.has("dark"), "system dark preference was not resolved");
+
+applyAppearance({ theme: "pixel-room", color_mode: "light" });
+check(classes.has("theme-pixel-room"), "pixel room theme was not applied");
+check(!classes.has("theme-premium"), "premium styles leaked into pixel room");
+applyAppearance({ theme: "pixel", color_mode: "light" });
+check(classes.has("theme-pixel"), "classic pixel did not return");
+check(!classes.has("theme-pixel-room"), "pixel room styles were retained");

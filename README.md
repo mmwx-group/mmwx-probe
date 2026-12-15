@@ -10,7 +10,7 @@
 - CPU、内存、硬盘、流量及实时网速
 - 延迟、丢包率及 1h/6h/24h 趋势图
 - WebSocket 实时更新，断线后自动回退到 HTTP 轮询
-- 自动同步主控的 Pixel、Flat、Anime 默认主题
+- 自动同步主控的探针主题，包括「喵星工坊」像素机房、橘猫巡检和转发链视图
 - Worker Secret 保护主控探针接口，浏览器无法读取访问密钥
 
 ## 工作方式
@@ -19,15 +19,18 @@
 浏览器 ──HTTPS/WS──> Cloudflare Worker ──携带 PROBE_TOKEN──> 妙妙屋 X 主控
 ```
 
-Worker 仅代理三个固定路径，不接受访客指定上游地址，因此不会形成开放代理：
+在主控的探针设置中选择「喵星工坊」即可启用 `pixel-room`，无需添加 Worker 环境变量。主控公开转发链时，页面会显示「转发链」标签。实时数据未包含转发链字段时，页面每 15 秒查询一次转发链。登录沿用外置探针的 Passkey。
+
+Worker 从以下固定路径获取探针数据。
 
 | 对外路径 | 主控路径 | 用途 |
 | --- | --- | --- |
 | `/api/probe` | `/api/public/probe-servers` | 服务器状态 |
 | `/api/series` | `/api/public/probe-series` | 24 小时延迟、丢包率及系统指标历史；追加 `metric=system` 获取 CPU、内存、网速和累计流量序列 |
+| `/api/stream` | `/api/public/probe-ws` | 实时 WebSocket |
+| `/api/forward` | `/api/public/probe-forward` | 转发链状态和趋势 |
 
 服务器列表中的每个 `servers[]` 对象还会返回当前计费周期的 `daily_traffic`，元素包含 `date`、`uplink`、`downlink` 和 `total`（字节）。周期汇总字段包括 `traffic_used_up`、`traffic_used_down`、`traffic_used_total`，周期边界为 `period_start`（含）和 `period_end`（不含）。兼容字段 `traffic_used` 仍表示按主控服务器统计模式计算的计费用量。
-| `/api/stream` | `/api/public/probe-ws` | 实时 WebSocket |
 
 ## 准备工作
 

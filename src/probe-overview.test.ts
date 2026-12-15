@@ -206,6 +206,13 @@ describe("probe overview summary", () => {
       40,
     );
     assert.equal(monthlyCost([{ online: true }]), undefined);
+    assert.equal(
+      monthlyCost([
+        { online: true, renewal_price_cny: 0, renewal_cycle: "month" },
+        { online: true, renewal_price_cny: -1, renewal_cycle: "year" },
+      ]),
+      undefined,
+    );
     const now = new Date("2026-10-28T00:00:00").getTime();
     assert.deepEqual(
       nextExpiry(
