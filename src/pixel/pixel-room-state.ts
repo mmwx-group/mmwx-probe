@@ -16,7 +16,7 @@ export function estimateDesktopCardH(
 ): number {
   if (!server.online) return roomServerCount > 1 ? 148 : 118
   let h = 246
-  if (server.return_routes && server.return_routes.length > 0) h += 34
+  if (server.return_routes?.length || server.return_routes_v6?.length) h += 34
   if (roomServerCount > 1) h += 30
   return h
 }

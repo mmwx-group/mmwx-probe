@@ -20,7 +20,6 @@ import {
 } from 'lucide-react'
 import {
   billingTrafficUsed,
-  displayReturnRoute,
   formatNetSpeed,
   formatTrafficCompact,
   isGoldReturnRoute,
@@ -45,6 +44,8 @@ import {
   type RegionPopupAnchor,
   type ServerPopupAnchor,
 } from './pixel-server-room'
+import { returnRouteRows } from './pixel-detail-data'
+import { PixelServerDetail } from './pixel-server-detail'
 import { estimateDesktopCardH, serverMetrics, serverPing } from './pixel-room-state'
 import './pixel-room.css'
 
@@ -182,6 +183,25 @@ export function PixelProbePage({
   const selectedTheme = selectedAnchor
     ? getRegionTheme(selectedAnchor.regionCode)
     : null
+
+  const selectedRoutes = selectedServer ? returnRouteRows(selectedServer) : []
+  const cardRoutes = selectedRoutes
+    .filter((r) => r.family === selectedRoutes[0]?.family)
+    .slice(0, 3)
+  const detailButton = selectedServer && selectedTheme && selectedAnchor && (
+    <PixelServerDetail
+      key={`${selectedAnchor.serverIndex}:${selectedServer.name}:${selectedAnchor.regionCode}`}
+      server={selectedServer}
+      index={selectedAnchor.serverIndex}
+      room={selectedAnchor.roomTitle}
+      flag={selectedAnchor.roomFlag}
+      theme={selectedTheme.card}
+      zh={zh}
+      historyDays={data?.history_days}
+      showHealth={data?.show_health_score === true}
+      showPrice={data?.show_price !== false}
+    />
+  )
 
   // 桌面/iPad 端(方案 1): 贴近机房外侧展示(绝不平移画布!), iPad 自动避让右侧地区列表
   const popupPos = useMemo(() => {
@@ -696,11 +716,11 @@ export function PixelProbePage({
                   {displayServerName(
                     selectedServer.name,
                     `#${(selectedIdx ?? 0) + 1}`,
-                    selectedServer.region || ''
+                    selectedAnchor.roomFlag
                   )}
                 </h3>
                 <span
-                  className='shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-medium'
+                  className='hidden shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-medium min-[450px]:inline-flex'
                   style={{
                     background: selectedTheme.card.badgeBg,
                     color: selectedTheme.card.accentHex,
@@ -713,6 +733,7 @@ export function PixelProbePage({
               </div>
 
               <div className='flex shrink-0 items-center gap-1'>
+                {detailButton}
                 {canSwitchInRoom && (
                   <div className='inline-flex items-center rounded-md border border-white/10 bg-white/[0.06] text-[10px] tabular-nums'>
                     <button
@@ -854,34 +875,33 @@ export function PixelProbePage({
                     T {(selectedServer.tcp_connections ?? 0).toLocaleString()} · U{' '}
                     {(selectedServer.udp_connections ?? 0).toLocaleString()}
                   </div>
-                  {selectedServer.return_routes &&
-                    selectedServer.return_routes.length > 0 && (
-                      <div className='flex items-center gap-1'>
-                        {selectedServer.return_routes.slice(0, 3).map((r) => {
-                          const rt = displayReturnRoute(r.route_type || 'Unknown')
-                          const gold = isGoldReturnRoute(rt)
-                          const carrierShort =
-                            r.carrier === 'telecom'
-                              ? '电'
-                              : r.carrier === 'unicom'
-                                ? '联'
-                                : '移'
-                          return (
-                            <span
-                              key={r.carrier}
-                              className={cn(
-                                'rounded px-1 py-0.5 text-[9.5px] font-medium',
-                                gold
-                                  ? 'bg-amber-500/20 text-amber-200'
-                                  : 'bg-white/10 text-slate-300'
-                              )}
-                            >
-                              {carrierShort}:{rt}
-                            </span>
-                          )
-                        })}
-                      </div>
-                    )}
+                  {cardRoutes.length > 0 && (
+                    <div className='flex items-center gap-1'>
+                      {cardRoutes.map((r) => {
+                        const rt = r.type
+                        const gold = isGoldReturnRoute(rt)
+                        const carrierShort =
+                          r.carrier === 'telecom'
+                            ? '电'
+                            : r.carrier === 'unicom'
+                              ? '联'
+                              : '移'
+                        return (
+                          <span
+                            key={r.carrier + (r.region ?? '')}
+                            className={cn(
+                              'rounded px-1 py-0.5 text-[9.5px] font-medium',
+                              gold
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'bg-white/10 text-slate-300'
+                            )}
+                          >
+                            {carrierShort}:{rt}
+                          </span>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -924,7 +944,7 @@ export function PixelProbePage({
                     {displayServerName(
                       selectedServer.name,
                       `#${(selectedIdx ?? 0) + 1}`,
-                      selectedServer.region || ''
+                      selectedAnchor.roomFlag
                     )}
                   </h3>
                 </div>
@@ -942,14 +962,17 @@ export function PixelProbePage({
                   </span>
                 </div>
               </div>
-              <button
-                type='button'
-                onClick={() => setSelectedAnchor(null)}
-                className='rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white'
-                aria-label={zh ? '关闭详情' : 'Close'}
-              >
-                <X className='size-3.5' />
-              </button>
+              <div className='flex shrink-0 items-center gap-1'>
+                {detailButton}
+                <button
+                  type='button'
+                  onClick={() => setSelectedAnchor(null)}
+                  className='rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white'
+                  aria-label={zh ? '关闭详情' : 'Close'}
+                >
+                  <X className='size-3.5' />
+                </button>
+              </div>
             </div>
 
             {selectedServer.online ? (
@@ -1118,35 +1141,34 @@ export function PixelProbePage({
                 <ServerNetworkQuality server={selectedServer} zh={zh} />
 
                 {/* 三网回程徽章(单行紧凑, 绝不折成两行拉高卡片!) */}
-                {selectedServer.return_routes &&
-                  selectedServer.return_routes.length > 0 && (
-                    <div className='grid grid-cols-3 gap-1'>
-                      {selectedServer.return_routes.slice(0, 3).map((r) => {
-                        const rt = displayReturnRoute(r.route_type || 'Unknown')
-                        const gold = isGoldReturnRoute(rt)
-                        const carrierLabel =
-                          r.carrier === 'telecom'
-                            ? '电'
-                            : r.carrier === 'unicom'
-                              ? '联'
-                              : '移'
-                        return (
-                          <div
-                            key={r.carrier}
-                            className={cn(
-                              'truncate rounded-md border px-1 py-0.5 text-center text-[9.5px] leading-tight',
-                              gold
-                                ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                                : 'border-white/10 bg-white/5 text-slate-300'
-                            )}
-                          >
-                            <span className='opacity-75'>{carrierLabel}:</span>
-                            <strong className='font-semibold'>{rt}</strong>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
+                {cardRoutes.length > 0 && (
+                  <div className='grid grid-cols-3 gap-1'>
+                    {cardRoutes.map((r) => {
+                      const rt = r.type
+                      const gold = isGoldReturnRoute(rt)
+                      const carrierLabel =
+                        r.carrier === 'telecom'
+                          ? '电'
+                          : r.carrier === 'unicom'
+                            ? '联'
+                            : '移'
+                      return (
+                        <div
+                          key={r.carrier + (r.region ?? '')}
+                          className={cn(
+                            'truncate rounded-md border px-1 py-0.5 text-center text-[9.5px] leading-tight',
+                            gold
+                              ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                              : 'border-white/10 bg-white/5 text-slate-300'
+                          )}
+                        >
+                          <span className='opacity-75'>{carrierLabel}:</span>
+                          <strong className='font-semibold'>{rt}</strong>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             ) : (
               <div className='mt-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-300'>

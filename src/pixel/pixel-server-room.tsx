@@ -14,7 +14,7 @@ import type { ProbeServer } from '../types'
 import {
   drawJunctionHub,
   drawPixelCatwalkBridge,
-  drawPixelServerRack,
+  drawPixelServerRacks,
   drawPixelServerRoomShell,
   getIsoRoomCorners,
   getRackLoadPalette,
@@ -2178,27 +2178,13 @@ export function PixelServerRoom({
           ctx.fillText(signText, signCenterX, sy + 11)
           roomSignBoxes.push({ x1: sx - 4, y1: sy - 3, x2: sx + sw + 4, y2: sy + 24 })
 
-          // 双墙紧挨并排的 2:1 等距服务器机柜(LED 光点按单机负载 5 档变色)
-          for (const node of r.servers) {
-            drawPixelServerRack(ctx, {
-              wx: node.wx,
-              wy: node.wy,
-              wallSide: node.wallSide,
-              status: node.status,
-              loadPct: node.loadPct,
-              seed: node.serverIndex,
-              t,
-            })
-            if (selectedServerRef.current === node.serverIndex) {
-              ctx.save()
-              ctx.strokeStyle = theme.card.accentHex
-              ctx.lineWidth = 2
-              ctx.beginPath()
-              ctx.ellipse(node.wx, node.wy + 2, 22, 11, 0, 0, Math.PI * 2)
-              ctx.stroke()
-              ctx.restore()
-            }
-          }
+          drawPixelServerRacks(
+            ctx,
+            r.servers,
+            selectedServerRef.current,
+            theme.card.accentHex,
+            t
+          )
         }
       }
 

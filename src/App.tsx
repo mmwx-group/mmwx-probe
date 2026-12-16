@@ -361,6 +361,7 @@ const cycleLabel = {
   year: "年",
   two_year: "两年",
   three_year: "三年",
+  five_year: "五年",
   permanent: "永久",
 } as const;
 function expiring(server: ProbeServer): boolean {
