@@ -1,4 +1,39 @@
+import { latencySummary } from '../probe-overview'
 import type { ProbeServer } from '../types'
+
+// 只有机房、机柜数量和地图坐标决定寻路。实时指标和报警不应中断在途巡检。
+export function roomLayoutKey(
+  rooms: { roomKey: string; cx: number; cy: number; servers: unknown[] }[]
+) {
+  return JSON.stringify(
+    rooms.map((r) => [r.roomKey, r.cx, r.cy, r.servers.length])
+  )
+}
+
+export function estimateDesktopCardH(
+  server: ProbeServer,
+  roomServerCount: number
+): number {
+  if (!server.online) return roomServerCount > 1 ? 148 : 118
+  let h = 246
+  if (server.return_routes && server.return_routes.length > 0) h += 34
+  if (roomServerCount > 1) h += 30
+  return h
+}
+
+// 与地区汇总共用同一统计口径。未配置探测与全部超时分别显示。
+export function serverPing(server: ProbeServer, zh: boolean) {
+  const quality = latencySummary([server])
+  if (!quality)
+    return { latency: '—', loss: '—', timedOut: false, hasLoss: false }
+  const { avgMs, avgLoss } = quality
+  return {
+    latency: avgMs !== undefined ? `${avgMs} ms` : zh ? '超时' : 'Timeout',
+    loss: `${avgLoss.toFixed(1)}%`,
+    timedOut: avgMs === undefined,
+    hasLoss: avgLoss > 0,
+  }
+}
 
 type RackStatus = 'healthy' | 'fast' | 'overload' | 'offline'
 

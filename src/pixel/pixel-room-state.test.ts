@@ -1,5 +1,11 @@
 import { getRegionGeoRank, resolveContinent } from './pixel-room-art'
-import { packRoomRows, roomAlert, serverMetrics } from './pixel-room-state'
+import {
+  packRoomRows,
+  roomAlert,
+  roomLayoutKey,
+  serverMetrics,
+  serverPing,
+} from './pixel-room-state'
 
 function check(value: boolean, message: string) {
   if (!value) throw new Error(message)
@@ -115,4 +121,69 @@ for (let n = 0; n <= 36; n++) {
         '列数允许时不出现孤立行'
       )
   }
+}
+
+const patrolRoom = {
+  roomKey: 'HK-0',
+  cx: -170,
+  cy: 0,
+  servers: [{ online: true, cpu_pct: 10 }],
+}
+const initialLayout = roomLayoutKey([patrolRoom])
+check(
+  roomLayoutKey([
+    { ...patrolRoom, servers: [{ online: false, cpu_pct: 96 }] },
+  ]) === initialLayout,
+  '实时刷新和报警变化不应重置连接点上的巡检路线与镜头'
+)
+for (const changed of [
+  { ...patrolRoom, roomKey: 'JP-0' },
+  { ...patrolRoom, cx: 170 },
+  { ...patrolRoom, cy: 200 },
+  { ...patrolRoom, servers: [...patrolRoom.servers, { online: true }] },
+]) {
+  check(roomLayoutKey([changed]) !== initialLayout, '地图变化后需要重新定位')
+}
+
+const samplePing = (current_ms: number, loss_pct: number) => ({
+  current_ms,
+  loss_pct,
+  label: 'target',
+  buckets: [],
+})
+const mixedPing = serverPing(
+  {
+    online: true,
+    ping: [samplePing(21, 0), samplePing(51, 2.5), samplePing(-1, 5)],
+  },
+  true
+)
+check(
+  mixedPing.latency === '36 ms' && mixedPing.loss === '2.5%',
+  '超时只排除在延迟平均值外'
+)
+const timeoutServer = { online: true, ping: [samplePing(-1, 100)] }
+const timeoutPing = serverPing(timeoutServer, true)
+check(
+  timeoutPing.timedOut &&
+    timeoutPing.latency === '超时' &&
+    timeoutPing.loss === '100.0%',
+  '全部超时时保留丢包率'
+)
+check(serverPing(timeoutServer, false).latency === 'Timeout', '英文超时')
+const zeroPing = serverPing({ online: true, ping: [samplePing(0, 0)] }, true)
+check(
+  zeroPing.latency === '0 ms' && zeroPing.loss === '0.0%',
+  '有效零值不能视为无数据'
+)
+for (const server of [
+  { online: true },
+  { online: true, ping: [] },
+  { ...timeoutServer, online: false },
+]) {
+  const empty = serverPing(server, true)
+  check(
+    empty.latency === '—' && empty.loss === '—' && !empty.timedOut,
+    '未探测或已离线时不误报'
+  )
 }
