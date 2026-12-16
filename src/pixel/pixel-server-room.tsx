@@ -16,7 +16,6 @@ import {
   drawPixelCatwalkBridge,
   drawPixelServerRack,
   drawPixelServerRoomShell,
-  getContinentMacroZone,
   getIsoRoomCorners,
   getRackLoadPalette,
   getRegionGeoRank,
@@ -25,6 +24,16 @@ import {
   ISO_TILE_W,
   resolveContinent,
 } from './pixel-room-art'
+import {
+  LABEL_HEIGHT,
+  layoutRoomColumns,
+  measureRoomLabel,
+  placeLabelStack,
+  roomObstacle,
+  type LabelBox,
+  type RoomLabelColumn,
+} from './pixel-room-labels'
+import { packRoomRows, roomAlert, serverMetrics } from './pixel-room-state'
 
 export interface ServerPopupAnchor {
   serverIndex: number
@@ -61,23 +70,17 @@ export interface RegionPopupAnchor {
 
 type CharacterTheme = 'mascot' | 'cat'
 type AgentAction = 'walk' | 'run' | 'repair' | 'sleep' | 'happy' | 'fast'
-type RackStatus = 'healthy' | 'fast' | 'overload' | 'offline'
 
-interface RoomServerNode {
+interface RoomServerNode extends ReturnType<typeof serverMetrics> {
   server: ProbeServer
   serverIndex: number
   label: string
-  status: RackStatus
   wallSide: 'left' | 'right'
-  cpuPct: number
-  memPct: number
-  trafficPct: number
-  speedBps: number
   wx: number
   wy: number
 }
 
-interface RegionRoom {
+interface RegionRoom extends RoomLabelColumn {
   roomKey: string
   code: string
   flag: string
@@ -85,7 +88,6 @@ interface RegionRoom {
   shortTitle: string
   rowIdx: number
   loadPct: number
-  cx: number
   cy: number
   tilesLeft: number
   tilesRight: number
@@ -95,16 +97,8 @@ interface RegionRoom {
   slabRightText: string
   servers: RoomServerNode[]
   onlineCount: number
-  hasAlert: boolean
+  alertNode?: RoomServerNode
   totalSpeedBps: number
-}
-
-interface RowZoneBanner {
-  rowIdx: number
-  label: string
-  color: string
-  x: number
-  y: number
 }
 
 interface JunctionHubNode {
@@ -211,29 +205,9 @@ function resolveRegionCode(s: ProbeServer): string {
   return /^[A-Z]{2}$/.test(code) ? code : 'OTHER'
 }
 
-function serverMetrics(s: ProbeServer) {
-  const cpuPct = typeof s.cpu_pct === 'number' ? s.cpu_pct : 0
-  const memPct =
-    typeof s.mem_used === 'number' && s.mem_total && s.mem_total > 0
-      ? (s.mem_used / s.mem_total) * 100
-      : 0
-  const diskPct =
-    typeof s.disk_used === 'number' && s.disk_total && s.disk_total > 0
-      ? (s.disk_used / s.disk_total) * 100
-      : 0
-  const trafficUsed = s.traffic_used ?? s.traffic_used_total ?? 0
-  const trafficPct =
-    s.traffic_limit && s.traffic_limit > 0
-      ? (trafficUsed / s.traffic_limit) * 100
-      : 0
-  const speedBps = (s.download_speed ?? 0) + (s.upload_speed ?? 0)
-
-  let status: RackStatus = 'healthy'
-  if (!s.online) status = 'offline'
-  else if (cpuPct >= 85 || memPct >= 90 || diskPct >= 92) status = 'overload'
-  else if (speedBps >= 20 * 1024 * 1024) status = 'fast'
-
-  return { cpuPct, memPct, trafficPct, speedBps, status }
+function mobileLabelsPerRow(room: RegionRoom) {
+  if (room.alertNode) return room.servers.length <= 3 ? 1 : 2
+  return Math.min(3, Math.max(1, room.servers.length))
 }
 
 function compactSpeed(bps: number): string {
@@ -329,6 +303,8 @@ export function PixelServerRoom({
   }, [showAllNames])
 
   const camRef = useRef({ x: 0, y: 0, zoom: 1, initialized: false })
+  // 用全景的可视区域排版。拖拽和缩放时标签应跟随机房，不吸附到窗口边缘。
+  const overviewRef = useRef<LabelBox>({ x1: -Infinity, y1: -Infinity, x2: Infinity, y2: Infinity })
   const dragRef = useRef<{
     startX: number
     startY: number
@@ -384,9 +360,7 @@ export function PixelServerRoom({
       roomKey: string
       code: string
       partLabel: string
-      zoneKey: 'apac' | 'emea_us' | 'other'
-      zoneLabel: string
-      zoneColor: string
+      continent: ReturnType<typeof resolveContinent>
       items: Array<{ server: ProbeServer; index: number }>
       tilesLeft: number
       tilesRight: number
@@ -394,7 +368,7 @@ export function PixelServerRoom({
     }> = []
 
     for (const [code, allItems] of sortedEntries) {
-      const zone = getContinentMacroZone(resolveContinent(code))
+      const continent = resolveContinent(code)
       const maxPerRoom = 18
       const parts = Math.max(1, Math.ceil(allItems.length / maxPerRoom))
       const chunkSize = Math.ceil(allItems.length / parts)
@@ -407,9 +381,7 @@ export function PixelServerRoom({
           roomKey: `${code}-${p}`,
           code,
           partLabel: parts > 1 ? ` #${p + 1}` : '',
-          zoneKey: zone.key,
-          zoneLabel: zh ? zone.labelZh : zone.labelEn,
-          zoneColor: zone.color,
+          continent,
           items,
           tilesLeft,
           tilesRight,
@@ -422,7 +394,6 @@ export function PixelServerRoom({
       (m, ch) => Math.max(m, ch.tilesLeft, ch.tilesRight),
       4
     )
-    const spacingX = Math.max(330, maxTilesSpan * ISO_TILE_W * 2 + 116)
     const spacingY = Math.max(305, maxTilesSpan * ISO_TILE_W + 190)
     const maxFitCols =
       viewportWidth >= 1480
@@ -431,53 +402,30 @@ export function PixelServerRoom({
           ? 3
           : 2
 
-    // 按大洲宏区智能分行: 相近的亚太机房聚在同一排,欧美机房聚在下一排(单洲过多时自动换行)
-    const rowBuckets: Array<{ zoneLabel: string; zoneColor: string; items: typeof chunks }> = []
-    for (const ch of chunks) {
-      const lastBucket = rowBuckets[rowBuckets.length - 1]
-      const sameZone = lastBucket && lastBucket.items[0].zoneKey === ch.zoneKey
-      if (sameZone && lastBucket.items.length < maxFitCols) {
-        lastBucket.items.push(ch)
-      } else if (!sameZone && chunks.length <= maxFitCols && chunks.length <= 4) {
-        // 总地区数 <= 4 且一行能放下时,合并为一排更舒展
-        if (lastBucket) {
-          lastBucket.items.push(ch)
-          lastBucket.zoneLabel = ''
-        } else {
-          rowBuckets.push({ zoneLabel: ch.zoneLabel, zoneColor: ch.zoneColor, items: [ch] })
-        }
-      } else {
-        rowBuckets.push({ zoneLabel: ch.zoneLabel, zoneColor: ch.zoneColor, items: [ch] })
-      }
-    }
-
+    const rowBuckets = packRoomRows(chunks, maxFitCols)
     const totalRows = Math.max(1, rowBuckets.length)
-    const orderedChunks: Array<{ ch: (typeof chunks)[number]; row: number; colInRow: number; rowCount: number }> = []
-    rowBuckets.forEach((bucket, rIdx) => {
-      bucket.items.forEach((ch, cIdx) => {
-        orderedChunks.push({ ch, row: rIdx, colInRow: cIdx, rowCount: bucket.items.length })
-      })
+    const orderedChunks = rowBuckets.flatMap((bucket, row) => {
+      const columns = layoutRoomColumns(
+        bucket.map((ch) => ch.items.length),
+        maxTilesSpan * ISO_TILE_W * 2
+      )
+      return bucket.map((ch, i) => ({ ch, row, column: columns[i] }))
     })
 
-    const rooms: RegionRoom[] = orderedChunks.map(({ ch, row, colInRow, rowCount }) => {
-      const cx = (colInRow - (rowCount - 1) / 2) * spacingX
+    const rooms: RegionRoom[] = orderedChunks.map(({ ch, row, column }) => {
+      const { cx } = column
       const cy = (row - (totalRows - 1) / 2) * spacingY
       const wallH = 74
 
       const c = getIsoRoomCorners(cx, cy, ch.tilesLeft, ch.tilesRight)
       const nodes: RoomServerNode[] = ch.items.map(({ server, index }) => {
-        const m = serverMetrics(server)
         const cleanName = displayServerName(server.name, `#${index + 1}`, '')
         return {
           server,
           serverIndex: index,
           label: cleanName,
-          status: m.status,
+          ...serverMetrics(server, zh),
           wallSide: 'left',
-          cpuPct: m.cpuPct,
-          memPct: m.memPct,
-          trafficPct: m.trafficPct,
-          speedBps: m.speedBps,
           wx: cx,
           wy: cy,
         }
@@ -525,14 +473,9 @@ export function PixelServerRoom({
       const onlineCount = onlineNodes.length
       const loadPct =
         onlineCount > 0
-          ? onlineNodes.reduce(
-              (acc, nd) => acc + Math.max(nd.cpuPct, nd.memPct * 0.82),
-              0
-            ) / onlineCount
+          ? onlineNodes.reduce((acc, nd) => acc + nd.roomLoad, 0) / onlineCount
           : 0
-      const hasAlert = nodes.some(
-        (nd) => nd.status === 'overload' || nd.status === 'offline'
-      )
+      const alertNode = roomAlert(nodes)
       const downBps = onlineNodes.reduce((a, nd) => a + (nd.server.download_speed ?? 0), 0)
       const upBps = onlineNodes.reduce((a, nd) => a + (nd.server.upload_speed ?? 0), 0)
       const tcpSum = onlineNodes.reduce((a, nd) => a + (nd.server.tcp_connections ?? 0), 0)
@@ -569,8 +512,8 @@ export function PixelServerRoom({
         title,
         shortTitle,
         rowIdx: row,
+        ...column,
         loadPct,
-        cx,
         cy,
         tilesLeft: ch.tilesLeft,
         tilesRight: ch.tilesRight,
@@ -580,29 +523,10 @@ export function PixelServerRoom({
         slabRightText,
         servers: nodes,
         onlineCount,
-        hasAlert,
+        alertNode,
         totalSpeedBps,
       }
     })
-
-    // 每行左侧淡淡的大洲分区标识(仅多排且分洲时展示)
-    const rowBanners: RowZoneBanner[] = []
-    if (rowBuckets.length > 1) {
-      rowBuckets.forEach((bucket, rIdx) => {
-        if (!bucket.zoneLabel) return
-        const rowRooms = rooms.filter((rm) => rm.rowIdx === rIdx)
-        if (!rowRooms.length) return
-        const leftmost = rowRooms[0]
-        const lc = getIsoRoomCorners(leftmost.cx, leftmost.cy, leftmost.tilesLeft, leftmost.tilesRight)
-        rowBanners.push({
-          rowIdx: rIdx,
-          label: bucket.zoneLabel,
-          color: bucket.zoneColor,
-          x: lc.L.x - 74,
-          y: leftmost.cy + 26,
-        })
-      })
-    }
 
     // 构建每行独立的 2:1 V 型前置中转连廊(100% 只接无墙开放边 SW / SE!)
     const hubs: JunctionHubNode[] = []
@@ -737,7 +661,7 @@ export function PixelServerRoom({
       }
     }
 
-    return { rooms, hubs, bridges, teleportPairs, rowBanners }
+    return { rooms, hubs, bridges, teleportPairs }
   }, [servers, zh, viewportWidth])
 
   const graphRef = useRef(worldGraph)
@@ -977,7 +901,7 @@ export function PixelServerRoom({
         },
       ]
       if (rooms.length >= 2) {
-        const alertIdx = rooms.findIndex((r) => r.hasAlert)
+        const alertIdx = rooms.findIndex((r) => r.alertNode)
         const startIdx = alertIdx >= 0 ? alertIdx : rooms.length - 1
         list.push({
           id: 'helper',
@@ -1025,7 +949,7 @@ export function PixelServerRoom({
       const idx = Math.min(mobileRoomIdxRef.current, rooms.length - 1)
       const r = rooms[idx]
       const c = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
-      const labelRows = Math.max(1, Math.ceil(r.servers.length / Math.min(3, Math.max(1, r.servers.length))))
+      const labelRows = Math.max(1, Math.ceil(r.servers.length / mobileLabelsPerRow(r)))
       const topExtra = 44 + labelRows * 24
       const spanW = c.R.x - c.L.x + 106
       const spanH = c.F.y + 24 - (c.B.y - r.wallH - topExtra) + 28
@@ -1051,8 +975,8 @@ export function PixelServerRoom({
     }
 
     const tablet = isTabletRef.current
-    const sidePad = tablet ? 110 : 135
     const boxes = rooms.map((r) => {
+      const sidePad = r.servers.length > 4 ? 182 : tablet ? 110 : 135
       const c = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
       return {
         minX: c.L.x - sidePad,
@@ -1086,6 +1010,12 @@ export function PixelServerRoom({
     const safeCenterOffsetY = (topSafe - bottomSafe) / 2
     camRef.current.x = -(minX + maxX) / 2 + safeCenterOffsetX / zoom
     camRef.current.y = -(minY + maxY) / 2 + safeCenterOffsetY / zoom
+    overviewRef.current = {
+      x1: (leftSafe - vw / 2) / zoom - camRef.current.x,
+      x2: (vw / 2 - rightSafe) / zoom - camRef.current.x,
+      y1: (topSafe - vh / 2) / zoom - camRef.current.y,
+      y2: (vh / 2 - bottomSafe) / zoom - camRef.current.y,
+    }
     camRef.current.initialized = true
   }
 
@@ -1112,9 +1042,13 @@ export function PixelServerRoom({
   ) => {
     const c = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
     const sideNodes = r.servers
-      .filter((n) => n.wallSide === side)
-      .sort((a, b) => a.wy - b.wy)
-    // 若展开卡片智能翻转到了本侧(例如最左列机房左墙机器翻转到右侧展示), 也纳入本侧以绘制对接折线
+      .filter((n) => (r.labelSide ?? n.wallSide) === side)
+      .sort((a, b) => {
+        // 合并为一列时，让离标签最远的机柜用最上方的引线。
+        if (!r.labelSide) return a.wy - b.wy
+        return side === 'left' ? b.wx - a.wx : a.wx - b.wx
+      })
+    // 详情卡受屏幕边缘限制，可能翻转到名称列的另一侧。
     const expandedNode =
       expandedServerIdx !== null &&
       expandedServerIdx !== undefined &&
@@ -1249,7 +1183,7 @@ export function PixelServerRoom({
     }
 
     setToastMsg(
-      `${r.flag} ${node.label} · CPU ${node.cpuPct.toFixed(1)}% · ${formatNetSpeed(node.speedBps)}`
+      `${r.flag} ${node.label} · ${node.statusText} · ${formatNetSpeed(node.speedBps)}`
     )
     onSelectRegion?.(null)
 
@@ -1287,7 +1221,7 @@ export function PixelServerRoom({
       }
     }
 
-    const cardSide = resolveCardSide(r, node.wallSide, vw)
+    const cardSide = resolveCardSide(r, r.labelSide ?? node.wallSide, vw)
     selectedCardSideRef.current = cardSide
     const layout = computeSideCalloutLayout(
       r,
@@ -1461,14 +1395,15 @@ export function PixelServerRoom({
       ctx.restore()
     }
 
-    /** 手机端顶部外置折线标签(两排紧凑冠于机房上方) */
+    // 手机端只显示当前机房，标签排在屋顶上方。
+    const mobileLabels = new WeakMap<RoomServerNode, string>()
     const drawMobileCalloutLabels = (r: RegionRoom, ri: number) => {
       const c = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
       const theme = getRegionTheme(r.code)
       ctx.save()
       ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, sans-serif'
 
-      const maxPerRow = Math.min(3, r.servers.length)
+      const maxPerRow = mobileLabelsPerRow(r)
       const topBaseY = c.B.y - r.wallH - 28
       r.servers.forEach((node, idx) => {
         const row = Math.floor(idx / maxPerRow)
@@ -1477,22 +1412,27 @@ export function PixelServerRoom({
           row === Math.floor((r.servers.length - 1) / maxPerRow)
             ? r.servers.length - row * maxPerRow
             : maxPerRow
-        const pctText = node.server.online
-          ? `${node.cpuPct.toFixed(0)}%`
-          : zh
-            ? '离线'
-            : 'OFF'
-        const shortName =
-          node.label.length > 9 ? node.label.slice(-6) : node.label
-        const labelText = `${shortName} ${pctText}`
+        // 整行等宽分配，长名称只截名字，保留完整告警。
+        const spacing = 264 / countInRow
+        let labelText = mobileLabels.get(node)
+        if (!labelText) {
+          const suffix = node.labelStatus ? ` · ${node.labelStatus}` : ''
+          const name = Array.from(node.label.replace(/^[\u{1F1E6}-\u{1F1FF}]{2}\s*/u, ''))
+          let n = Math.min(32, name.length)
+          do {
+            const short = n < name.length ? '…' + name.slice(-n).join('') : name.join('')
+            labelText = short + suffix
+            n--
+          } while (n > 0 && ctx.measureText(labelText).width > spacing - 17)
+          mobileLabels.set(node, labelText)
+        }
         const lw = ctx.measureText(labelText).width + 12
         const lh = 19
-        const spacing = Math.max(lw + 5, 76)
         const tx = r.cx - 10 + (col - (countInRow - 1) / 2) * spacing
         const ty = topBaseY - (Math.ceil(r.servers.length / maxPerRow) - 1 - row) * 24
 
         const isSelected = selectedServerRef.current === node.serverIndex
-        const pal = getRackLoadPalette(node.cpuPct, node.status)
+        const pal = getRackLoadPalette(node.loadPct, node.status)
         const lineCol = isSelected ? theme.card.accentHex : pal.on
         const ancX = node.wx
         const ancY = node.wy - 48
@@ -1537,22 +1477,35 @@ export function PixelServerRoom({
       ctx.restore()
     }
 
-    /** 桌面/iPad 端全局跨机房防重叠外置标签绘制(先画全部牵引线,再画全部防碰撞胶囊,彻底杜绝「全部名称」开启时相邻机房标签互撞!) */
+    // 静态画面复用排版结果，猫咪移动、灯光闪烁不触发逐帧避让计算。
+    let lastRooms: RegionRoom[] | undefined
+    let lastLayoutKey = ''
+    const slots = new Map<number, { x: number; y: number; text: string; width: number }>()
     const drawDesktopCalloutLabelsAll = (
       revealedRoomIndices: number[],
       rooms: RegionRoom[],
-      signBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }>
+      signBoxes: LabelBox[]
     ) => {
       ctx.save()
       ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, sans-serif'
-
-      const placedBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [
-        ...signBoxes,
-      ]
-      const overlapsAny = (x1: number, y1: number, x2: number, y2: number) =>
-        placedBoxes.some(
-          (b) => x1 < b.x2 && x2 > b.x1 && y1 < b.y2 && y2 > b.y1
-        )
+      const cam = camRef.current
+      const view = overviewRef.current
+      const layoutKey = [
+        view.x1,
+        view.y1,
+        view.x2,
+        view.y2,
+        selectedServerRef.current == null ? 0 : cam.zoom,
+        selectedServerRef.current,
+        selectedCardSideRef.current,
+        ...revealedRoomIndices,
+      ].join(',')
+      const needLayout = rooms !== lastRooms || layoutKey !== lastLayoutKey
+      if (needLayout) {
+        slots.clear()
+        lastRooms = rooms
+        lastLayoutKey = layoutKey
+      }
 
       const pendingLines: Array<{
         ancX: number
@@ -1581,8 +1534,37 @@ export function PixelServerRoom({
         roomIdx: number
       }> = []
 
-      const safeZoom = Math.max(0.5, camRef.current.zoom)
-      const cardWorldW = (isTabletRef.current ? 236 : 248) / safeZoom
+      // 所有机房都要让出位置，即使那一间当前没有展开名称。
+      const placedBoxes = needLayout ? [...signBoxes] : []
+      if (needLayout) {
+        for (const r of rooms) {
+          const corners = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
+          placedBoxes.push(roomObstacle(corners, r.wallH))
+        }
+        for (const h of graphRef.current.hubs) {
+          placedBoxes.push({ x1: h.x - 24, x2: h.x + 24, y1: h.y - 12, y2: h.y + 20 })
+        }
+        const selected = selectedServerRef.current
+        const side = selectedCardSideRef.current
+        if (selected != null && side) {
+          const r = rooms.find((room) =>
+            room.servers.some((n) => n.serverIndex === selected)
+          )
+          const card = r && computeSideCalloutLayout(r, side, selected, side, cam.zoom)
+            .items.find((item) => item.isExpanded)
+          if (card) {
+            const zoom = Math.max(0.5, cam.zoom)
+            const cardW = (isTabletRef.current ? 236 : 248) / zoom
+            const x = side === 'left' ? card.anchorEdgeX - cardW : card.anchorEdgeX
+            placedBoxes.push({
+              x1: x,
+              x2: x + cardW,
+              y1: card.cardTopY,
+              y2: card.cardTopY + card.cardH / zoom,
+            })
+          }
+        }
+      }
 
       // 按从上到下、从左到右稳定顺序分配标签槽位,确保每帧结果确定无抖动
       const sortedRevealed = [...revealedRoomIndices].sort((a, b) => {
@@ -1605,9 +1587,34 @@ export function PixelServerRoom({
             camRef.current.zoom
           )
           if (!items.length) continue
+          if (needLayout) {
+            const column = {
+              ...view,
+              x1: Math.max(view.x1, r.labelMinX),
+              x2: Math.min(view.x2, r.labelMaxX),
+            }
+            const available = side === 'left' ? r.cx - column.x1 : column.x2 - r.cx
+            const labels = items.filter((item) => !item.isExpanded)
+            const requests = labels.map(({ node, anchorEdgeX, ty }) => ({
+              side,
+              edge: anchorEdgeX,
+              y: ty,
+              ...measureRoomLabel(
+                node.label,
+                node.labelStatus,
+                available - 12,
+                (text) => ctx.measureText(text).width
+              ),
+            }))
+            const points = placeLabelStack(requests, placedBoxes, column)
+            labels.forEach(({ node }, i) => {
+              const { text, width } = requests[i]
+              slots.set(node.serverIndex, { ...points[i], text, width })
+            })
+          }
 
-          for (const { node, isExpanded, anchorEdgeX, elbowX, ty, cardTopY, cardH } of items) {
-            const pal = getRackLoadPalette(node.cpuPct, node.status)
+          for (const { node, isExpanded, anchorEdgeX, elbowX, ty } of items) {
+            const pal = getRackLoadPalette(node.loadPct, node.status)
             const isHovered = hoverLabelRef.current === node.serverIndex
             const lineCol = isExpanded
               ? theme.card.accentHex
@@ -1619,15 +1626,6 @@ export function PixelServerRoom({
             const ancY = node.wy - 48
 
             if (isExpanded) {
-              // 展开的 HTML 详情卡也登记进占位盒,防止邻房标签压到展开卡片上
-              const cardX1 = side === 'left' ? anchorEdgeX - cardWorldW : anchorEdgeX
-              const cardX2 = side === 'left' ? anchorEdgeX : anchorEdgeX + cardWorldW
-              placedBoxes.push({
-                x1: cardX1 - 4,
-                y1: cardTopY - 4,
-                x2: cardX2 + 4,
-                y2: cardTopY + cardH / safeZoom + 4,
-              })
               pendingLines.push({
                 ancX,
                 ancY,
@@ -1642,41 +1640,15 @@ export function PixelServerRoom({
               continue
             }
 
-            const pctText = node.server.online
-              ? `${node.cpuPct.toFixed(0)}%`
-              : zh
-                ? '离线'
-                : 'OFF'
-            const labelText = `${node.label} · ${pctText}`
-            const lw = ctx.measureText(labelText).width + 16
-            const lh = 20
-            const bx = side === 'left' ? anchorEdgeX - lw : anchorEdgeX
-
-            // 跨机房碰撞检测: 优先保持原位, 若与邻房标签或机房门牌冲突则就近向上/向下寻找最近空槽!
-            const candidateOffsets = [0, -24, 24, -48, 48, -72, 72, -96, 96, -120, 120]
-            let resolvedTy = ty
-            for (const dy of candidateOffsets) {
-              const candTy = ty + dy
-              const candBy = candTy - lh / 2
-              if (!overlapsAny(bx - 4, candBy - 3, bx + lw + 4, candBy + lh + 3)) {
-                resolvedTy = candTy
-                break
-              }
-            }
-
+            const { x: bx, y: resolvedTy, text: labelText, width: lw } = slots.get(node.serverIndex)!
+            const lh = LABEL_HEIGHT
             const by = resolvedTy - lh / 2
-            placedBoxes.push({
-              x1: bx - 4,
-              y1: by - 3,
-              x2: bx + lw + 4,
-              y2: by + lh + 3,
-            })
-
+            const edge = side === 'left' ? bx + lw : bx
             pendingLines.push({
               ancX,
               ancY,
-              elbowX,
-              anchorEdgeX,
+              elbowX: edge + (elbowX - anchorEdgeX),
+              anchorEdgeX: edge,
               ty: resolvedTy,
               lineCol,
               lineWidth: isHovered ? 1.9 : 1.5,
@@ -1707,7 +1679,16 @@ export function PixelServerRoom({
         }
       }
 
-      // Pass 1: 先绘制全部牵引折线与锚点
+      // 引线从门牌下方穿过，避免压到地区名或旗帜。
+      ctx.save()
+      ctx.beginPath()
+      const vw = width / cam.zoom
+      const vh = height / cam.zoom
+      ctx.rect(-vw / 2 - cam.x, -vh / 2 - cam.y, vw, vh)
+      for (const box of signBoxes) {
+        ctx.rect(box.x1, box.y1, box.x2 - box.x1, box.y2 - box.y1)
+      }
+      ctx.clip('evenodd')
       for (const ln of pendingLines) {
         ctx.strokeStyle = ln.lineCol
         ctx.lineWidth = ln.lineWidth
@@ -1736,7 +1717,9 @@ export function PixelServerRoom({
         }
       }
 
-      // Pass 2: 再在所有折线之上绘制全部防碰撞铭牌胶囊(折线绝不压文字!)
+      ctx.restore()
+
+      // 最后绘制名称，文字始终在引线上方。
       for (const pl of pendingPills) {
         ctx.fillStyle = pl.fillStyle
         ctx.strokeStyle = pl.lineCol
@@ -1770,7 +1753,7 @@ export function PixelServerRoom({
       t += dt
 
       const graph = graphRef.current
-      const { rooms, hubs, bridges, teleportPairs, rowBanners } = graph
+      const { rooms, hubs, bridges, teleportPairs } = graph
       const agents = agentsRef.current
       const particles = particlesRef.current
       const mobile = isMobileRef.current
@@ -1854,11 +1837,7 @@ export function PixelServerRoom({
           a.waitTimer -= dt
           const room = rooms[a.currentRoomIdx]
           if (room) {
-            const overloadNodes = room.servers.filter((s) => s.status === 'overload')
-            const alertNode =
-              overloadNodes.length > 0
-                ? overloadNodes.reduce((a1, b1) => (b1.cpuPct > a1.cpuPct ? b1 : a1))
-                : room.servers.find((s) => s.status === 'offline')
+            const { alertNode } = room
             const isFastRoom =
               room.servers.some((s) => s.status === 'fast') ||
               room.totalSpeedBps >= 20 * 1024 * 1024
@@ -1872,9 +1851,7 @@ export function PixelServerRoom({
 
             if (alertNode && alertNode.status === 'overload') {
               a.action = 'repair'
-              a.bubble = zh
-                ? `🔧 抢修! CPU ${alertNode.cpuPct.toFixed(0)}%`
-                : `🔧 Fix! ${alertNode.cpuPct.toFixed(0)}%`
+              a.bubble = `${zh ? '🔧 抢修!' : '🔧 Fix!'} ${alertNode.statusText}`
               if (Math.random() < 0.12) {
                 particles.push({
                   x: alertNode.wx + (Math.random() - 0.5) * 14,
@@ -1888,7 +1865,7 @@ export function PixelServerRoom({
               }
             } else if (alertNode && alertNode.status === 'offline') {
               a.action = 'repair'
-              a.bubble = zh ? '⚡ 尝试重启…' : '⚡ Rebooting…'
+              a.bubble = zh ? '⚡ 服务器离线' : '⚡ Offline'
             } else if (isFastRoom && room.totalSpeedBps > 0) {
               a.action = 'fast'
               a.bubble = zh
@@ -1899,7 +1876,7 @@ export function PixelServerRoom({
               a.bubble = zh
                 ? `📦 流量 ${highTraffic.trafficPct.toFixed(0)}%`
                 : `📦 Quota ${highTraffic.trafficPct.toFixed(0)}%`
-            } else if (a.role === 'repair' && !rooms.some((r) => r.hasAlert)) {
+            } else if (a.role === 'repair' && !rooms.some((r) => r.alertNode)) {
               a.action = 'sleep'
               a.bubble = 'Zzz'
               if (Math.random() < 0.04) {
@@ -1925,7 +1902,7 @@ export function PixelServerRoom({
               const curR = rooms[activeMobileRoom]
               if (curR && curR.servers.length > 0) {
                 const pick =
-                  curR.servers[Math.floor(Math.random() * curR.servers.length)]
+                  curR.alertNode ?? curR.servers[Math.floor(Math.random() * curR.servers.length)]
                 a.currentRoomIdx = activeMobileRoom
                 a.targetRoomIdx = activeMobileRoom
                 a.action = 'walk'
@@ -1937,7 +1914,7 @@ export function PixelServerRoom({
               let nextIdx = (a.currentRoomIdx + 1) % rooms.length
               let urgent = false
               if (a.role === 'repair') {
-                const alertRoomIdx = rooms.findIndex((r) => r.hasAlert)
+                const alertRoomIdx = rooms.findIndex((r) => r.alertNode)
                 if (alertRoomIdx >= 0) {
                   nextIdx = alertRoomIdx
                   urgent = alertRoomIdx !== a.currentRoomIdx
@@ -1946,10 +1923,7 @@ export function PixelServerRoom({
                 }
               }
               const nextRoom = rooms[nextIdx]
-              const targetRack =
-                nextRoom.servers.find(
-                  (s) => s.status === 'overload' || s.status === 'offline'
-                ) ?? nextRoom.servers[0]
+              const targetRack = nextRoom.alertNode ?? nextRoom.servers[0]
               const spot = targetRack
                 ? getRackInspectSpot(nextRoom, targetRack)
                 : { x: nextRoom.cx, y: nextRoom.cy + 14 }
@@ -2085,26 +2059,9 @@ export function PixelServerRoom({
       ctx.scale(camRef.current.zoom, camRef.current.zoom)
       ctx.translate(camRef.current.x, camRef.current.y)
 
-      // 3.0 桌面端大洲分区标识 + 跨行量子传送微光粒子
+      const roomSignBoxes: LabelBox[] = []
+      // 桌面端跨行传送粒子
       if (!mobile) {
-        for (const bn of rowBanners) {
-          ctx.save()
-          ctx.font = '700 10.5px ui-monospace, SFMono-Regular, Menlo, sans-serif'
-          const tw = ctx.measureText(bn.label).width + 18
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.72)'
-          ctx.strokeStyle = `${bn.color}66`
-          ctx.lineWidth = 1.2
-          ctx.beginPath()
-          ctx.roundRect(bn.x - tw / 2, bn.y - 11, tw, 22, 6)
-          ctx.fill()
-          ctx.stroke()
-          ctx.fillStyle = bn.color
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'middle'
-          ctx.fillText(bn.label, bn.x, bn.y + 0.5)
-          ctx.restore()
-        }
-
         for (const tp of teleportPairs) {
           const ha = hubs[tp.hubA]
           const hb = hubs[tp.hubB]
@@ -2139,7 +2096,6 @@ export function PixelServerRoom({
       const rowNumbers = [...new Set(visibleRoomIndices.map((i) => rooms[i].rowIdx))].sort(
         (a, b) => a - b
       )
-      const roomSignBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
 
       for (const rowNum of rowNumbers) {
         // 图层 1: 先绘制本行的 V 型连廊与菱形中转台(图层位于机房地板底板之下,绝不遮挡全宽地板侧边 LED 信息!)
@@ -2183,7 +2139,7 @@ export function PixelServerRoom({
             slabRightText: r.slabRightText,
             hasIslandAisle: r.hasIslandAisle,
             isLit: isLit || selectedRegionRef.current === r.roomKey,
-            hasAlert: r.hasAlert,
+            hasAlert: Boolean(r.alertNode),
             isAllOffline,
             t,
           })
@@ -2193,7 +2149,7 @@ export function PixelServerRoom({
           const signText = `${r.flag} ${r.title} (${r.onlineCount}/${r.servers.length})`
           ctx.font = '700 11px ui-monospace, SFMono-Regular, Menlo, sans-serif'
           const sw = ctx.measureText(signText).width + 18
-          const mobileMaxPerRow = Math.min(3, Math.max(1, r.servers.length))
+          const mobileMaxPerRow = mobileLabelsPerRow(r)
           const mobileLabelRows = Math.max(1, Math.ceil(r.servers.length / mobileMaxPerRow))
           const signCenterX = mobile ? rc.B.x - 10 : rc.B.x
           const sx = signCenterX - sw / 2
@@ -2204,7 +2160,7 @@ export function PixelServerRoom({
           ctx.fillStyle = isLit ? 'rgba(30, 41, 59, 0.96)' : 'rgba(15, 23, 42, 0.94)'
           ctx.strokeStyle = isLit
             ? theme.card.accentHex
-            : r.hasAlert
+            : r.alertNode
               ? '#f87171'
               : '#475569'
           ctx.lineWidth = 1.5
@@ -2225,7 +2181,7 @@ export function PixelServerRoom({
               wy: node.wy,
               wallSide: node.wallSide,
               status: node.status,
-              loadPct: node.cpuPct,
+              loadPct: node.loadPct,
               seed: node.serverIndex,
               t,
             })
@@ -2400,7 +2356,9 @@ export function PixelServerRoom({
       title: room.title,
       servers: room.servers.map((node) => node.server),
       roomBox: getRoomScreenBox(room),
-      hasRightLabels: room.servers.some((node) => node.wallSide === 'right'),
+      hasRightLabels: room.servers.some(
+        (node) => (room.labelSide ?? node.wallSide) === 'right'
+      ),
     }),
     [getRoomScreenBox]
   )
@@ -2425,7 +2383,7 @@ export function PixelServerRoom({
           if (isMobileRef.current) {
             onAnchorMove(worldToScreen(node.wx, node.wy - 42))
           } else {
-            const side = selectedCardSideRef.current ?? node.wallSide
+            const side = selectedCardSideRef.current ?? r.labelSide ?? node.wallSide
             const layout = computeSideCalloutLayout(
               r,
               side,
@@ -2798,7 +2756,7 @@ export function PixelServerRoom({
               const dotClass =
                 r.onlineCount === 0
                   ? 'bg-slate-500'
-                  : r.hasAlert
+                  : r.alertNode
                     ? 'bg-rose-500'
                     : 'bg-emerald-400'
               return (

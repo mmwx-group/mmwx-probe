@@ -45,6 +45,7 @@ import {
   type RegionPopupAnchor,
   type ServerPopupAnchor,
 } from './pixel-server-room'
+import { serverMetrics } from './pixel-room-state'
 import './pixel-room.css'
 
 function pct(used?: number, total?: number): number {
@@ -1160,7 +1161,7 @@ export function PixelProbePage({
           </div>
           <div className='flex-1 space-y-2 overflow-y-auto p-3'>
             {filteredServers.map(({ server: s, index }) => {
-              const cpu = typeof s.cpu_pct === 'number' ? s.cpu_pct : 0
+              const { status, statusText } = serverMetrics(s, zh)
               const active = selectedIdx === index
               return (
                 <button
@@ -1193,8 +1194,13 @@ export function PixelProbePage({
                         )}
                       </span>
                     </div>
-                    <span className='shrink-0 text-[11px] text-slate-400 tabular-nums'>
-                      {s.online ? `CPU ${cpu.toFixed(0)}%` : zh ? '离线' : 'OFF'}
+                    <span
+                      className={cn(
+                        'shrink-0 text-[11px] tabular-nums',
+                        status === 'overload' ? 'font-semibold text-rose-400' : 'text-slate-400'
+                      )}
+                    >
+                      {statusText}
                     </span>
                   </div>
                   {s.online && (
