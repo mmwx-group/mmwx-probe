@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   Activity,
   ArrowDown,
@@ -97,7 +97,7 @@ function ServerDrawer({
 }: DetailProps & { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [page, setPage] = useState<(typeof pages)[number][0]>('network')
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!
     el.showModal()
     return () => el.close()
