@@ -21,12 +21,10 @@ import {
   getRegionGeoRank,
   getRegionTheme,
   isPointInIsoRoom,
-  ISO_TILE_W,
   resolveContinent,
 } from './pixel-room-art'
 import {
   LABEL_HEIGHT,
-  layoutRoomColumns,
   measureRoomLabel,
   placeLabelStack,
   roomObstacle,
@@ -34,8 +32,14 @@ import {
   type RoomLabelColumn,
 } from './pixel-room-labels'
 import {
+  layoutRoomRows,
+  overviewArea,
+  planRoomRacks,
+  RACK_PITCH,
+  WALL_HEIGHT,
+} from './pixel-room-layout'
+import {
   estimateDesktopCardH,
-  packRoomRows,
   roomAlert,
   roomLayoutKey,
   serverMetrics,
@@ -263,9 +267,10 @@ export function PixelServerRoom({
   const [showAllNames, setShowAllNames] = useState(false)
   const [focusedRoom, setFocusedRoom] = useState<string | null>(null)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280
-  )
+  const [{ width: viewportWidth, height: viewportHeight }, setViewport] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 700,
+  }))
   const [mobileRoomIdx, setMobileRoomIdx] = useState<number>(0)
 
   const isMobile = viewportWidth < 640
@@ -300,7 +305,13 @@ export function PixelServerRoom({
     showAllRef.current = showAllNames
   }, [showAllNames])
 
-  const camRef = useRef({ x: 0, y: 0, zoom: 1, initialized: false })
+  const camRef = useRef({
+    x: 0,
+    y: 0,
+    zoom: 1,
+    minZoom: 0.52,
+    initialized: false,
+  })
   // 用全景的可视区域排版。拖拽和缩放时标签应跟随机房，不吸附到窗口边缘。
   const overviewRef = useRef<LabelBox>({ x1: -Infinity, y1: -Infinity, x2: Infinity, y2: Infinity })
   const dragRef = useRef<{
@@ -353,17 +364,16 @@ export function PixelServerRoom({
       (a, b) => getRegionGeoRank(a[0]) - getRegionGeoRank(b[0])
     )
 
-    // 双墙紧挨并排容量大增: 1~6台=4×4标准 | 7~10台=6×4长廊 | 11~13台=8×4大长廊 | 14~18台=8×6中岛 | >18拆子舱
-    const chunks: Array<{
-      roomKey: string
-      code: string
-      partLabel: string
-      continent: ReturnType<typeof resolveContinent>
-      items: Array<{ server: ProbeServer; index: number }>
-      tilesLeft: number
-      tilesRight: number
-      hasIslandAisle: boolean
-    }> = []
+    // 同地区超过 18 台时均分成多个机房。
+    const chunks: Array<
+      ReturnType<typeof planRoomRacks> & {
+        roomKey: string
+        code: string
+        partLabel: string
+        continent: ReturnType<typeof resolveContinent>
+        items: Array<{ server: ProbeServer; index: number }>
+      }
+    > = []
 
     for (const [code, allItems] of sortedEntries) {
       const continent = resolveContinent(code)
@@ -372,49 +382,30 @@ export function PixelServerRoom({
       const chunkSize = Math.ceil(allItems.length / parts)
       for (let p = 0; p < parts; p++) {
         const items = allItems.slice(p * chunkSize, (p + 1) * chunkSize)
-        const n = items.length
-        const tilesLeft = n <= 6 ? 4 : n <= 10 ? 6 : 8
-        const tilesRight = n <= 13 ? 4 : 6
         chunks.push({
+          ...planRoomRacks(items.length),
           roomKey: `${code}-${p}`,
           code,
           partLabel: parts > 1 ? ` #${p + 1}` : '',
           continent,
           items,
-          tilesLeft,
-          tilesRight,
-          hasIslandAisle: n >= 14,
         })
       }
     }
 
-    const maxTilesSpan = chunks.reduce(
-      (m, ch) => Math.max(m, ch.tilesLeft, ch.tilesRight),
-      4
+    const { rows, spanW, spanH } = layoutRoomRows(
+      chunks,
+      viewportWidth,
+      viewportHeight
     )
-    const spacingY = Math.max(305, maxTilesSpan * ISO_TILE_W + 190)
-    const maxFitCols =
-      viewportWidth >= 1480
-        ? Math.max(4, Math.floor((viewportWidth - 40) / 320))
-        : viewportWidth >= 1100
-          ? 3
-          : 2
+    const totalRows = rows.length
+    const orderedChunks = rows.flatMap(({ items, cy }, row) =>
+      items.map(({ room: ch, column }) => ({ ch, row, column, cy }))
+    )
 
-    const rowBuckets = packRoomRows(chunks, maxFitCols)
-    const totalRows = Math.max(1, rowBuckets.length)
-    const orderedChunks = rowBuckets.flatMap((bucket, row) => {
-      const columns = layoutRoomColumns(
-        bucket.map((ch) => ch.items.length),
-        maxTilesSpan * ISO_TILE_W * 2
-      )
-      return bucket.map((ch, i) => ({ ch, row, column: columns[i] }))
-    })
-
-    const rooms: RegionRoom[] = orderedChunks.map(({ ch, row, column }) => {
+    const rooms: RegionRoom[] = orderedChunks.map(({ ch, row, column, cy }) => {
       const { cx } = column
-      const cy = (row - (totalRows - 1) / 2) * spacingY
-      const wallH = 74
-
+      const wallH = WALL_HEIGHT
       const c = getIsoRoomCorners(cx, cy, ch.tilesLeft, ch.tilesRight)
       const nodes: RoomServerNode[] = ch.items.map(({ server, index }) => {
         const cleanName = displayServerName(server.name, `#${index + 1}`, '')
@@ -432,12 +423,7 @@ export function PixelServerRoom({
       const n = nodes.length
       const wallLeftLen = Math.hypot(c.dL.x, c.dL.y)
       const wallRightLen = Math.hypot(c.dR.x, c.dR.y)
-      const pitch = 22.5
-      const maxLeftCap = Math.max(1, Math.floor((wallLeftLen - 34) / pitch))
-      const maxRightCap = Math.max(1, Math.floor((wallRightLen - 34) / pitch))
-
-      const leftCount = n <= 2 ? n : Math.min(maxLeftCap, Math.ceil(n / 2))
-      const rightCount = Math.min(maxRightCap, Math.max(0, n - leftCount))
+      const { leftCount, rightCount } = ch
 
       const ulx = c.dL.x / wallLeftLen
       const uly = c.dL.y / wallLeftLen
@@ -446,13 +432,13 @@ export function PixelServerRoom({
 
       nodes.forEach((node, si) => {
         if (si < leftCount) {
-          const dist = 24 + si * pitch
+          const dist = 24 + si * RACK_PITCH
           node.wallSide = 'left'
           node.wx = c.B.x + ulx * dist + 7
           node.wy = c.B.y + uly * dist + 3.5
         } else if (si < leftCount + rightCount) {
           const ri = si - leftCount
-          const dist = 24 + ri * pitch
+          const dist = 24 + ri * RACK_PITCH
           node.wallSide = 'right'
           node.wx = c.B.x + urx * dist - 7
           node.wy = c.B.y + ury * dist + 3.5
@@ -664,9 +650,11 @@ export function PixelServerRoom({
       hubs,
       bridges,
       teleportPairs,
+      spanW,
+      spanH,
       layoutKey: roomLayoutKey(rooms),
     }
-  }, [servers, zh, viewportWidth])
+  }, [servers, zh, viewportWidth, viewportHeight])
 
   const graphRef = useRef(worldGraph)
   useEffect(() => {
@@ -945,12 +933,12 @@ export function PixelServerRoom({
 
   // 居中相机(桌面端框选全图,手机端大视野居中当前选中单机房!)
   const resetCamera = useCallback(() => {
-    const { rooms, hubs } = graphRef.current
+    const { rooms, spanW, spanH } = graphRef.current
     if (!rooms.length) return
     const canvas = canvasRef.current
     const rect = canvas?.getBoundingClientRect()
     const vw = rect?.width || viewportWidth
-    const vh = rect?.height || 700
+    const vh = rect?.height || viewportHeight
 
     if (isMobileRef.current) {
       const idx = Math.min(mobileRoomIdxRef.current, rooms.length - 1)
@@ -974,6 +962,7 @@ export function PixelServerRoom({
         Math.min(1.16, Math.min(usableW / spanW, usableH / spanH))
       )
       camRef.current.zoom = zoom
+      camRef.current.minZoom = 0.52
       const boxMidY = (c.B.y - r.wallH - topExtra + (c.F.y + 24)) / 2
       const safeCenterOffsetY = (topSafe - bottomSafe) / 2
       camRef.current.x = -r.cx - 24 / zoom
@@ -982,42 +971,18 @@ export function PixelServerRoom({
       return
     }
 
-    const tablet = isTabletRef.current
-    const boxes = rooms.map((r) => {
-      const sidePad = r.servers.length > 4 ? 182 : tablet ? 110 : 135
-      const c = getIsoRoomCorners(r.cx, r.cy, r.tilesLeft, r.tilesRight)
-      return {
-        minX: c.L.x - sidePad,
-        maxX: c.R.x + sidePad,
-        minY: c.B.y - r.wallH - 42,
-        maxY: c.F.y + 42,
-      }
-    })
-    for (const h of hubs) {
-      boxes.push({ minX: h.x - 32, maxX: h.x + 32, minY: h.y - 20, maxY: h.y + 32 })
-    }
-    const minX = Math.min(...boxes.map((b) => b.minX))
-    const maxX = Math.max(...boxes.map((b) => b.maxX))
-    const minY = Math.min(...boxes.map((b) => b.minY))
-    const maxY = Math.max(...boxes.map((b) => b.maxY))
-    const spanW = Math.max(320, maxX - minX + 24)
-    const spanH = Math.max(260, maxY - minY + 24)
-    // 为顶部悬浮 HUD 浮岛、底部提示条以及 iPad 右侧浮动地区切换栏预留安全区!
-    const topSafe = tablet ? 74 : 72
-    const bottomSafe = 42
-    const leftSafe = 12
-    const rightSafe = tablet ? 96 : 12
-    const usableW = Math.max(280, vw - leftSafe - rightSafe)
-    const usableH = Math.max(200, vh - topSafe - bottomSafe)
-    const zoom = Math.max(
-      0.44,
-      Math.min(1.2, Math.min(usableW / spanW, usableH / spanH))
-    )
+    const area = overviewArea(vw, vh)
+    const {
+      top: topSafe,
+      bottom: bottomSafe,
+      left: leftSafe,
+      right: rightSafe,
+    } = area
+    const zoom = Math.min(1.2, area.width / spanW, area.height / spanH)
     camRef.current.zoom = zoom
-    const safeCenterOffsetX = (leftSafe - rightSafe) / 2
-    const safeCenterOffsetY = (topSafe - bottomSafe) / 2
-    camRef.current.x = -(minX + maxX) / 2 + safeCenterOffsetX / zoom
-    camRef.current.y = -(minY + maxY) / 2 + safeCenterOffsetY / zoom
+    camRef.current.minZoom = Math.min(0.52, zoom)
+    camRef.current.x = (leftSafe - rightSafe) / (2 * zoom)
+    camRef.current.y = (topSafe - bottomSafe) / (2 * zoom)
     overviewRef.current = {
       x1: (leftSafe - vw / 2) / zoom - camRef.current.x,
       x2: (vw / 2 - rightSafe) / zoom - camRef.current.x,
@@ -1025,7 +990,7 @@ export function PixelServerRoom({
       y2: (vh / 2 - bottomSafe) / zoom - camRef.current.y,
     }
     camRef.current.initialized = true
-  }, [viewportWidth])
+  }, [viewportWidth, viewportHeight])
 
   useEffect(() => {
     resetCamera()
@@ -1067,7 +1032,6 @@ export function PixelServerRoom({
     const pillCount = siblingNodes.length + (expandedNode ? 1 : 0)
     const totalH = Math.max(0, pillCount - 1) * rowGap
     const startY = c.B.y - r.wallH + 10 - Math.max(0, totalH * 0.25)
-    const safeZoom = Math.max(0.5, zoom)
 
     const items: Array<{
       node: RoomServerNode
@@ -1104,7 +1068,7 @@ export function PixelServerRoom({
     if (expandedNode) {
       const cardH = estimateDesktopCardH(expandedNode.server, r.servers.length)
       const cardTopY = siblingNodes.length > 0 ? curY - 4 : startY - 12
-      const attachY = cardTopY + 22 / safeZoom
+      const attachY = cardTopY + 22 / zoom
       const elbowX = side === 'left' ? anchorEdgeX + 14 : anchorEdgeX - 14
       items.push({
         node: expandedNode,
@@ -1293,8 +1257,8 @@ export function PixelServerRoom({
       return
     }
     // iPad 端: 定位相机至目标机房(避开右侧地区列表)并派遣巡检角色走连桥/量子传送前往!
-    camRef.current.x = -r.cx - 42 / Math.max(0.5, camRef.current.zoom)
-    camRef.current.y = -r.cy + 18 / Math.max(0.5, camRef.current.zoom)
+    camRef.current.x = -r.cx - 42 / camRef.current.zoom
+    camRef.current.y = -r.cy + 18 / camRef.current.zoom
     if (main) {
       main.targetRoomIdx = ri
       main.action = 'run'
@@ -1326,7 +1290,9 @@ export function PixelServerRoom({
       const rect = canvas.getBoundingClientRect()
       width = Math.max(320, Math.round(rect.width))
       height = Math.max(280, Math.round(rect.height))
-      setViewportWidth((prev) => (Math.abs(prev - width) > 28 ? width : prev))
+      setViewport((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height }
+      )
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
       canvas.width = Math.round(width * dpr)
       canvas.height = Math.round(height * dpr)
@@ -1556,7 +1522,7 @@ export function PixelServerRoom({
           const card = r && computeSideCalloutLayout(r, side, selected, side, cam.zoom)
             .items.find((item) => item.isExpanded)
           if (card) {
-            const zoom = Math.max(0.5, cam.zoom)
+            const zoom = cam.zoom
             const cardW = (isTabletRef.current ? 236 : 248) / zoom
             const x = side === 'left' ? card.anchorEdgeX - cardW : card.anchorEdgeX
             placedBoxes.push({
@@ -1596,7 +1562,11 @@ export function PixelServerRoom({
               x1: Math.max(view.x1, r.labelMinX),
               x2: Math.min(view.x2, r.labelMaxX),
             }
-            const available = side === 'left' ? r.cx - column.x1 : column.x2 - r.cx
+            // 名称留在墙外的可用列内，避免长名字把整列挤到相邻机房上方。
+            const available =
+              side === 'left'
+                ? items[0].anchorEdgeX - column.x1
+                : column.x2 - items[0].anchorEdgeX
             const labels = items.filter((item) => !item.isExpanded)
             const requests = labels.map(({ node, anchorEdgeX, ty }) => ({
               side,
@@ -1605,7 +1575,7 @@ export function PixelServerRoom({
               ...measureRoomLabel(
                 node.label,
                 node.labelStatus,
-                available - 12,
+                available,
                 (text) => ctx.measureText(text).width
               ),
             }))
@@ -2665,7 +2635,7 @@ export function PixelServerRoom({
             e.preventDefault()
             const factor = e.deltaY < 0 ? 1.08 : 0.92
             camRef.current.zoom = Math.max(
-              0.52,
+              camRef.current.minZoom,
               Math.min(1.65, camRef.current.zoom * factor)
             )
             syncSelectedAnchor()

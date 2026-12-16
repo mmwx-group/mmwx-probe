@@ -11,17 +11,18 @@ function check(condition: boolean, message: string) {
   if (!condition) throw new Error(message)
 }
 
+function standardColumns(counts: number[]) {
+  return layoutRoomColumns(counts.map((count) => ({ count, width: 224 })))
+}
+
 const view = { x1: -600, y1: -260, x2: 600, y2: 220 }
 // 一、三、三台分别对应中国、香港和台湾。香港的右墙机柜也应归入香港的名称列。
-const compact = layoutRoomColumns([1, 3, 3], 224)
+const compact = standardColumns([1, 3, 3])
 check(
   compact[1].labelSide === 'left' && compact[2].labelSide === 'right',
   '香港和台湾的标签应分列在各自机房外侧'
 )
-check(
-  layoutRoomColumns([3], 224)[0].labelSide === undefined,
-  '独立机房保留双侧标注'
-)
+check(standardColumns([3])[0].labelSide === undefined, '独立机房保留双侧标注')
 
 // 分别检验奇偶列和混合密度，防止后一间机房挤入前一间的名称列。
 for (const counts of [
@@ -32,7 +33,7 @@ for (const counts of [
   [7, 2, 2, 7],
   [18, 18, 18],
 ]) {
-  const columns = layoutRoomColumns(counts, 224)
+  const columns = standardColumns(counts)
   for (let i = 1; i < columns.length; i++) {
     const prev = columns[i - 1]
     const next = columns[i]
