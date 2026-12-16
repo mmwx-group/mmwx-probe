@@ -33,7 +33,13 @@ import {
   type LabelBox,
   type RoomLabelColumn,
 } from './pixel-room-labels'
-import { packRoomRows, roomAlert, serverMetrics } from './pixel-room-state'
+import {
+  estimateDesktopCardH,
+  packRoomRows,
+  roomAlert,
+  roomLayoutKey,
+  serverMetrics,
+} from './pixel-room-state'
 
 export interface ServerPopupAnchor {
   serverIndex: number
@@ -46,14 +52,6 @@ export interface ServerPopupAnchor {
   roomTitle: string
   roomFlag: string
   roomServerIndices: number[]
-}
-
-function estimateDesktopCardH(server: ProbeServer, roomServerCount: number): number {
-  if (!server.online) return roomServerCount > 1 ? 148 : 118
-  let h = 216
-  if (server.return_routes && server.return_routes.length > 0) h += 34
-  if (roomServerCount > 1) h += 30
-  return h
 }
 
 export interface RegionPopupAnchor {
@@ -661,7 +659,13 @@ export function PixelServerRoom({
       }
     }
 
-    return { rooms, hubs, bridges, teleportPairs }
+    return {
+      rooms,
+      hubs,
+      bridges,
+      teleportPairs,
+      layoutKey: roomLayoutKey(rooms),
+    }
   }, [servers, zh, viewportWidth])
 
   const graphRef = useRef(worldGraph)
@@ -873,14 +877,14 @@ export function PixelServerRoom({
     return pts
   }
 
-  // 初始化角色
+  // graphRef 每次刷新都会更新。仅在布局改变时重新放置角色，保留途中坐标与剩余路线。
   useEffect(() => {
-    const { rooms } = worldGraph
+    const { rooms } = graphRef.current
     if (!rooms.length) {
       agentsRef.current = []
       return
     }
-    if (agentsRef.current.length === 0) {
+    if (agentsRef.current.length !== Math.min(2, rooms.length)) {
       const list: PatrolAgent[] = [
         {
           id: 'main',
@@ -925,7 +929,10 @@ export function PixelServerRoom({
     } else {
       for (const a of agentsRef.current) {
         if (a.currentRoomIdx >= rooms.length) a.currentRoomIdx = 0
-        if (a.targetRoomIdx >= rooms.length) a.targetRoomIdx = 0
+        if (isMobile && a.role === 'patrol') {
+          a.currentRoomIdx = Math.min(mobileRoomIdxRef.current, rooms.length - 1)
+        }
+        a.targetRoomIdx = a.currentRoomIdx
         const curRoom = rooms[a.currentRoomIdx]
         if (curRoom) {
           a.x = curRoom.cx + (a.role === 'repair' ? 14 : -10)
@@ -934,10 +941,10 @@ export function PixelServerRoom({
         }
       }
     }
-  }, [worldGraph, zh])
+  }, [worldGraph.layoutKey, isMobile, zh])
 
   // 居中相机(桌面端框选全图,手机端大视野居中当前选中单机房!)
-  const resetCamera = () => {
+  const resetCamera = useCallback(() => {
     const { rooms, hubs } = graphRef.current
     if (!rooms.length) return
     const canvas = canvasRef.current
@@ -953,12 +960,13 @@ export function PixelServerRoom({
       const topExtra = 44 + labelRows * 24
       const spanW = c.R.x - c.L.x + 106
       const spanH = c.F.y + 24 - (c.B.y - r.wallH - topExtra) + 28
-      const hasBottomSheet =
-        (selectedServerRef.current !== null &&
-          selectedServerRef.current !== undefined) ||
-        Boolean(selectedRegionRef.current)
       const topSafe = 64
-      const bottomSafe = hasBottomSheet ? 186 : 74
+      const bottomSafe =
+        selectedServerRef.current != null
+          ? 216
+          : selectedRegionRef.current
+            ? 186
+            : 74
       const usableH = Math.max(240, vh - topSafe - bottomSafe)
       const usableW = Math.max(240, vw - 74)
       const zoom = Math.max(
@@ -1017,20 +1025,15 @@ export function PixelServerRoom({
       y2: (vh / 2 - bottomSafe) / zoom - camRef.current.y,
     }
     camRef.current.initialized = true
-  }
+  }, [viewportWidth])
 
   useEffect(() => {
-    if (worldGraph.rooms.length > 0) {
-      camRef.current.initialized = false
-      resetCamera()
-    }
-  }, [worldGraph, isMobile, isTablet])
+    resetCamera()
+  }, [worldGraph.layoutKey, isMobile, isTablet, resetCamera])
 
   useEffect(() => {
-    if (isMobileRef.current && worldGraph.rooms.length > 0) {
-      resetCamera()
-    }
-  }, [mobileRoomIdx, selectedServerIndex, selectedRegionKey])
+    if (isMobileRef.current) resetCamera()
+  }, [mobileRoomIdx, selectedServerIndex, selectedRegionKey, resetCamera])
 
   // 计算某一侧外置服务器名称标签布局: 所有未展开的同侧服务器标签始终紧凑排列在上方, 绝不被展开卡片挤到下方拉出丑陋长线!
   const computeSideCalloutLayout = (
@@ -1789,7 +1792,8 @@ export function PixelServerRoom({
           const dy = wp.y - a.y
           const dist = Math.hypot(dx, dy)
           const moveSpeed = a.action === 'run' ? 260 : 155
-          if (dist < 6) {
+          // 低帧率时单步可能超过 12px，避免跑过目标后在连接点两侧来回折返。
+          if (dist <= moveSpeed * dt) {
             a.x = wp.x
             a.y = wp.y
             // 抵达量子传送连接点 -> 点亮起止连接点脉冲波纹并释放紫青光粒瞬移至目标连接点!

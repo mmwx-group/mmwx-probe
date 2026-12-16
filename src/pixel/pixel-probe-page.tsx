@@ -45,7 +45,7 @@ import {
   type RegionPopupAnchor,
   type ServerPopupAnchor,
 } from './pixel-server-room'
-import { serverMetrics } from './pixel-room-state'
+import { estimateDesktopCardH, serverMetrics, serverPing } from './pixel-room-state'
 import './pixel-room.css'
 
 function pct(used?: number, total?: number): number {
@@ -57,6 +57,45 @@ function barColor(v: number): string {
   if (v >= 90) return 'bg-rose-500'
   if (v >= 75) return 'bg-amber-400'
   return 'bg-emerald-400'
+}
+
+function ServerNetworkQuality({
+  server,
+  zh,
+}: {
+  server: ProbeServer
+  zh: boolean
+}) {
+  const { latency, loss, timedOut, hasLoss } = serverPing(server, zh)
+  return (
+    <dl
+      className='grid grid-cols-[1fr_1fr] divide-x divide-white/10 rounded-lg border border-white/10 bg-white/[0.04] py-1 text-[10.5px] leading-4 whitespace-nowrap'
+      title={
+        zh
+          ? '各探测点平均值，延迟不含超时'
+          : 'Target averages, excluding timeouts from latency'
+      }
+    >
+      <div className='flex items-center justify-between gap-1 px-1.5'>
+        <dt className='flex items-center gap-1 text-slate-300'>
+          <Gauge className='size-3 text-cyan-400' />
+          {zh ? '延迟' : 'Latency'}
+        </dt>
+        <dd className={timedOut ? 'text-rose-300' : 'text-slate-100'}>
+          {latency}
+        </dd>
+      </div>
+      <div className='flex items-center justify-between gap-1 px-1.5'>
+        <dt className='flex items-center gap-1 text-slate-300'>
+          <Activity className='size-3 text-cyan-400' />
+          {zh ? '丢包' : 'Loss'}
+        </dt>
+        <dd className={hasLoss ? 'text-amber-300' : 'text-slate-100'}>
+          {loss}
+        </dd>
+      </div>
+    </dl>
+  )
 }
 
 export function PixelProbePage({
@@ -146,12 +185,16 @@ export function PixelProbePage({
 
   // 桌面/iPad 端(方案 1): 贴近机房外侧展示(绝不平移画布!), iPad 自动避让右侧地区列表
   const popupPos = useMemo(() => {
-    if (!selectedAnchor || typeof window === 'undefined') return null
+    if (!selectedAnchor || !selectedServer || typeof window === 'undefined')
+      return null
     const vw = window.innerWidth
     const vh = window.innerHeight
     const isTablet = vw >= 640 && vw < 1100
     const cardW = isTablet ? 236 : 248
-    const estH = 260
+    const estH = estimateDesktopCardH(
+      selectedServer,
+      selectedAnchor.roomServerIndices.length
+    )
     const rightLimit = isTablet ? vw - 92 : vw - 8
     const rawLeft =
       selectedAnchor.wallSide === 'left'
@@ -160,7 +203,7 @@ export function PixelProbePage({
     const left = Math.max(8, Math.min(rightLimit - cardW, rawLeft))
     const top = Math.max(56, Math.min(vh - estH - 40, selectedAnchor.y))
     return { left, top, width: cardW }
-  }, [selectedAnchor])
+  }, [selectedAnchor, selectedServer])
 
   const roomServerIndices = selectedAnchor?.roomServerIndices ?? []
   const posInRoom =
@@ -627,7 +670,7 @@ export function PixelProbePage({
       {selectedServer && selectedTheme && popupPos && selectedAnchor && (
         isMobileView ? (
           <aside
-            className='absolute inset-x-2.5 bottom-[60px] z-30 overflow-hidden rounded-2xl border px-3 py-2.5 text-xs text-slate-100 backdrop-blur-xl'
+            className='absolute inset-x-2.5 bottom-[60px] z-30 max-h-[calc(100svh-122px)] overflow-y-auto rounded-2xl border px-3 py-2.5 text-xs text-slate-100 backdrop-blur-xl'
             style={{
               background: selectedTheme.card.cardBg,
               borderColor: selectedTheme.card.cardBorder,
@@ -795,7 +838,9 @@ export function PixelProbePage({
                   </div>
                 </div>
 
-                {/* 行 3: 单行紧凑网速 / 连接 / 回程胶囊 */}
+                <ServerNetworkQuality server={selectedServer} zh={zh} />
+
+                {/* 单行紧凑网速 / 连接 / 回程胶囊 */}
                 <div className='flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-[10.5px]'>
                   <div className='flex items-center gap-2'>
                     <span className='font-medium text-emerald-400'>
@@ -847,7 +892,7 @@ export function PixelProbePage({
           </aside>
         ) : (
           <aside
-            className='absolute z-30 overflow-hidden rounded-xl border p-3 text-xs text-slate-100 backdrop-blur-xl'
+            className='absolute z-30 max-h-[calc(100svh-96px)] overflow-y-auto rounded-xl border p-3 text-xs text-slate-100 backdrop-blur-xl'
             style={{
               left: popupPos.left,
               top: popupPos.top,
@@ -1069,6 +1114,8 @@ export function PixelProbePage({
                     </div>
                   </div>
                 </div>
+
+                <ServerNetworkQuality server={selectedServer} zh={zh} />
 
                 {/* 三网回程徽章(单行紧凑, 绝不折成两行拉高卡片!) */}
                 {selectedServer.return_routes &&
