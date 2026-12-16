@@ -9,6 +9,7 @@ import {
 export const LABEL_HEIGHT = 20
 const PAD = 4
 const LABEL_GAP = LABEL_HEIGHT + 2 * PAD
+const BRIDGE_GAP = [96, 148, 288] // 两侧合计 0、1、2 列名称
 
 export interface RoomLabelColumn {
   cx: number
@@ -17,31 +18,47 @@ export interface RoomLabelColumn {
   labelMaxX: number
 }
 
-// 同排的小机房把标签集中在朝外的一侧，避免两间机房的标签叠成一列。
-// 大机房沿两面墙分别标注。只有相邻两间都用到中间空隙时才加宽，并在中线留白。
+// 小机房集中在外侧标注。每段连廊只预留相邻两间实际需要的名称列。
 export function layoutRoomColumns(
-  counts: number[],
-  roomWidth: number
+  rooms: { count: number; width: number }[]
 ): RoomLabelColumn[] {
-  const sides = counts.map((count, i) => {
-    if (counts.length === 1 || count > 4) return undefined
-    return i < counts.length / 2 ? 'left' : 'right'
+  const sides = rooms.map(({ count }, i) => {
+    if (rooms.length === 1 || count > 4) return undefined
+    return i < rooms.length / 2 ? 'left' : 'right'
   })
-  const shared = sides.map(
-    (side, i) =>
-      i + 1 < sides.length && side !== 'left' && sides[i + 1] !== 'right'
-  )
-  const spacing = roomWidth + (shared.some(Boolean) ? 230 : 116)
-  const halfGap = 18
-  return sides.map((labelSide, i) => {
-    const cx = (i - (counts.length - 1) / 2) * spacing
-    return {
-      cx,
-      labelSide,
-      labelMinX: shared[i - 1] ? cx - spacing / 2 + halfGap : -Infinity,
-      labelMaxX: shared[i] ? cx + spacing / 2 - halfGap : Infinity,
+  const columns: RoomLabelColumn[] = []
+  let edge = 0
+  for (const [i, { width }] of rooms.entries()) {
+    const labelSide = sides[i]
+    let labelMinX = -Infinity
+    if (i > 0) {
+      const facing =
+        Number(sides[i - 1] !== 'left') + Number(labelSide !== 'right')
+      const gap = BRIDGE_GAP[facing]
+      if (facing === 2) {
+        const divider = edge + gap / 2
+        columns[i - 1].labelMaxX = divider - 12
+        labelMinX = divider + 12
+      } else if (facing === 1) {
+        if (labelSide !== 'right') labelMinX = edge + 12
+        else columns[i - 1].labelMaxX = edge + gap - 12
+      }
+      edge += gap
     }
-  })
+    columns.push({
+      cx: edge + width / 2,
+      labelSide,
+      labelMinX,
+      labelMaxX: Infinity,
+    })
+    edge += width
+  }
+  for (const column of columns) {
+    column.cx -= edge / 2
+    column.labelMinX -= edge / 2
+    column.labelMaxX -= edge / 2
+  }
+  return columns
 }
 
 export interface LabelBox {
