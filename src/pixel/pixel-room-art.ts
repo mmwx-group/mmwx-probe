@@ -1456,19 +1456,45 @@ export function drawPixelCatwalkBridge(
   ctx.restore()
 }
 
-export function drawPixelServerRack(
+type PixelRack = {
+  wx: number
+  wy: number
+  wallSide: 'left' | 'right'
+  status: 'healthy' | 'fast' | 'overload' | 'offline'
+  loadPct: number
+  serverIndex: number
+}
+
+export function drawPixelServerRacks(
   ctx: CanvasRenderingContext2D,
-  opts: {
-    wx: number
-    wy: number
-    wallSide: 'left' | 'right'
-    status: 'healthy' | 'fast' | 'overload' | 'offline'
-    loadPct: number
-    seed: number
-    t: number
-  }
+  racks: PixelRack[],
+  selectedIndex: number | null | undefined,
+  accent: string,
+  t: number
 ) {
-  const { wx, wy, wallSide, status, loadPct, seed, t } = opts
+  // 光圈属于地板层，选中机柜和相邻机柜都要遮住它。
+  const selected = selectedIndex == null
+    ? undefined
+    : racks.find((rack) => rack.serverIndex === selectedIndex)
+  if (selected) {
+    ctx.save()
+    ctx.strokeStyle = accent
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.ellipse(selected.wx, selected.wy + 2, 22, 11, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  for (const rack of racks) drawPixelServerRack(ctx, rack, t)
+}
+
+function drawPixelServerRack(
+  ctx: CanvasRenderingContext2D,
+  rack: PixelRack,
+  t: number
+) {
+  const { wx, wy, wallSide, status, loadPct, serverIndex: seed } = rack
   const rw = 16
   const rh = 8
   const h = 44
