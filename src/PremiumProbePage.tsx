@@ -3031,58 +3031,61 @@ function ServerDetailDrawer({
             )}
           </div>
         </section>
-        <section className="premium-probe-drawer-section">
-          <h3>三网回程</h3>
-          <div className="premium-probe-drawer-routes">
-            {(server.return_routes || []).length === 0 ? (
-              <p>暂无回程数据</p>
-            ) : (
-              // 有 IPv6 结果时 IPv4 / IPv6 各一行;精品线路金色,电信付费对等显示 163 PP(与卡片同一口径)
-              [
-                { label: "IPv4", routes: server.return_routes || [] },
-                { label: "IPv6", routes: server.return_routes_v6 || [] },
-              ]
-                .filter((row) => row.routes.length > 0)
-                .map((row, _i, rows) => (
-                  <div
-                    key={row.label}
-                    className="premium-probe-drawer-routes-row"
-                  >
-                    {rows.length > 1 && <i>{row.label}</i>}
-                    {row.routes.map((item, routeIndex) => {
-                      const detected = displayReturnRoute(item.route_type);
-                      const routeType =
-                        item.carrier === "telecom" &&
-                        server.telecom_paid_peer &&
-                        detected === "163"
-                          ? "163 PP"
-                          : detected;
-                      return (
-                        <span key={`${item.carrier}-${routeIndex}`}>
-                          <b
-                            className={
-                              isGoldReturnRoute(routeType) ? undefined : "plain"
-                            }
-                          >
-                            {routeType}
-                          </b>
-                          <small>
-                            {
+        {/* 主控设了这台不在探针上显示回程:整节不画,而不是「暂无回程数据」 */}
+        {!server.return_route_hidden && (
+          <section className="premium-probe-drawer-section">
+            <h3>三网回程</h3>
+            <div className="premium-probe-drawer-routes">
+              {(server.return_routes || []).length === 0 ? (
+                <p>暂无回程数据</p>
+              ) : (
+                // 有 IPv6 结果时 IPv4 / IPv6 各一行;精品线路金色,电信付费对等显示 163 PP(与卡片同一口径)
+                [
+                  { label: "IPv4", routes: server.return_routes || [] },
+                  { label: "IPv6", routes: server.return_routes_v6 || [] },
+                ]
+                  .filter((row) => row.routes.length > 0)
+                  .map((row, _i, rows) => (
+                    <div
+                      key={row.label}
+                      className="premium-probe-drawer-routes-row"
+                    >
+                      {rows.length > 1 && <i>{row.label}</i>}
+                      {row.routes.map((item, routeIndex) => {
+                        const detected = displayReturnRoute(item.route_type);
+                        const routeType =
+                          item.carrier === "telecom" &&
+                          server.telecom_paid_peer &&
+                          detected === "163"
+                            ? "163 PP"
+                            : detected;
+                        return (
+                          <span key={`${item.carrier}-${routeIndex}`}>
+                            <b
+                              className={
+                                isGoldReturnRoute(routeType) ? undefined : "plain"
+                              }
+                            >
+                              {routeType}
+                            </b>
+                            <small>
                               {
-                                telecom: "电信",
-                                unicom: "联通",
-                                mobile: "移动",
-                              }[item.carrier]
-                            }
-                          </small>
-                        </span>
-                      );
-                    })}
-                  </div>
-                ))
-            )}
-          </div>
-        </section>
+                                {
+                                  telecom: "电信",
+                                  unicom: "联通",
+                                  mobile: "移动",
+                                }[item.carrier]
+                              }
+                            </small>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ))
+              )}
+            </div>
+          </section>
+        )}
         <section className="premium-probe-drawer-section">
           <h3>解锁检测</h3>
           {(server.unlocks || []).length === 0 ? (

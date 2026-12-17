@@ -111,6 +111,8 @@ export interface ProbeServer {
   return_routes?: ProbeReturnRoute[];
   /** IPv6 回程(主控开了「同时测 IPv6 回程」且这台有 IPv6 结果才有) */
   return_routes_v6?: ProbeReturnRoute[];
+  /** 主控设了这台不在探针上显示回程(此时 return_routes 为空) */
+  return_route_hidden?: boolean;
   unlocks?: ProbeUnlock[];
 }
 
